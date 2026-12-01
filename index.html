@@ -859,7 +859,8 @@ function renderFxInicio(){
   const enMes=a=>(a||[]).filter(x=>{const d=parseD(x.fecha);return d&&d.y===y&&d.m===m;}).sort((p,q)=>p.fecha.localeCompare(q.fecha));
   const cargando='<div class="v" style="font-size:16px;color:var(--muted)">Consultando…</div>';
   const loading=!c||c.st==="loading";
-  const B=c?.blue||{},R=c?.brl||{};
+  const vieja=x=>x&&!x.error&&x.version!==2?{error:"La función «ep-cotizaciones» que está en Supabase es la versión vieja: reemplazá su código por el nuevo y tocá Deploy."}:x;
+  const B=vieja(c?.blue)||{},R=vieja(c?.brl)||{};
   const BL=loading||B.error?null:st(enMes((B.serie||[]).map(x=>({fecha:x.fecha,valor:n(x.venta??x.valor)})).filter(x=>x.valor>0)));
   const RL=loading||R.error?null:st(enMes((R.serie||[]).map(x=>({fecha:x.fecha,valor:n(x.valor)})).filter(x=>x.valor>0)));
   const err=t=>`<div class="d status err">${esc(t)}</div>`;
