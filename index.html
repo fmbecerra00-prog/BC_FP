@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Element Park · Control de cierres</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; connect-src 'self' https://api.bcra.gob.ar https://api.argentinadatos.com https://dolarapi.com https://*.supabase.co wss://*.supabase.co; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
 <style>
@@ -215,15 +215,15 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 
 <main id="app" class="needs-auth">
   <section id="pg-inicio" class="page"></section>
-  <section id="pg-registros" class="page hidden"></section>
-  <section id="pg-cambio" class="page hidden"></section>
-  <section id="pg-estado" class="page hidden"></section>
-  <section id="pg-resumen" class="page hidden"></section>
-  <section id="pg-resultados" class="page hidden"></section>
+  <section id="pg-ventas" class="page hidden"></section>
+  <section id="pg-gastos" class="page hidden"></section>
   <section id="pg-pasajeros" class="page hidden"></section>
+  <section id="pg-cobrar" class="page hidden"></section>
+  <section id="pg-resultados" class="page hidden"></section>
+  <section id="pg-libro" class="page hidden"></section>
   <section id="pg-config" class="page hidden"></section>
 </main>
-<footer class="needs-auth">Element Park · Bajo Cero (azules) · Arboris (verdes) · Los cálculos replican las fórmulas de la planilla «Cierres Element Park».</footer>
+<footer class="needs-auth">Element Park · Bajo Cero (azules) · Arboris (verdes) · Los cálculos replican las fórmulas del Libro de Dinero, CxC agencias y Cuentas de socios y sociedades.</footer>
 
 <dialog id="dlg"><form method="dialog" id="dlgForm" novalidate>
   <div class="dlg-h"><h3 id="dlgTitle">Registro</h3><button class="btn ghost sm" value="cancel" type="submit">✕</button></div>
@@ -238,6 +238,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 </form></dialog>
 <input type="file" id="fileXlsx" accept=".xlsx,.xls,.xlsm" class="hidden">
 <input type="file" id="fileJson" accept=".json,application/json" class="hidden">
+<input type="file" id="fileLibro" accept=".xlsx,.xls,.xlsm" multiple class="hidden">
 
 <script>
 "use strict";
@@ -372,7 +373,210 @@ const E={
 };
 /*ENGINE-END*/
 
-const SEED={"year":2026,"month":11,"tc":[{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null}],"plan":[],"units":[],"cuentas":[],"pe":{"bc":{"precio":[null,null,null,null,null,null,null,null,null,null,null,null],"cv":[0,0,0,0,0,0,0,0,0,0,0,0]},"ar":{"precio":[null,null,null,null,null,null,null,null,null,null,null,null],"cv":[0,0,0,0,0,0,0,0,0,0,0,0]}},"esInicial":0,"diario":[],"gastos":[],"saldos":[],"pendientes":[],"pasajeros":[],"pnDiario":[],"cajaBA":[],"cotizaciones":[]};
+/*LIBRO-START*/
+/* ===== LIBRO DE DINERO: replica las fórmulas de Libro_de_Dinero, CxC_Agencias y Cuentas_Socios_y_Sociedades =====
+   Todo se recalcula acá: del Excel solo se leen las columnas que se cargan (nunca las fórmulas). */
+const MON_MAP={ARS:"$",USD:"USD",BRL:"R$"};
+const NO_RES=["Interno","Socios","Entre sociedades"];
+const VA_A={Agencia:"Agencias",Proveedor:"Proveedores",Hotel:"Comisiones IBI",Socio:"Socios",Sociedad:"Entre sociedades"};
+const mesKey=f=>{const d=parseD(f);return d?`${d.y}-${String(d.m).padStart(2,"0")}`:"";};
+const isoUTC=x=>x.toISOString().slice(0,10);
+const eom=iso=>{const d=parseD(iso);return d?isoUTC(new Date(Date.UTC(d.y,d.m,0))):null;};
+const addDays=(iso,k)=>{const d=parseD(iso);return d?isoUTC(new Date(Date.UTC(d.y,d.m-1,d.d+k))):null;};
+const daysBetween=(a,b)=>{const A=parseD(a),B=parseD(b);return A&&B?Math.round((Date.UTC(B.y,B.m-1,B.d)-Date.UTC(A.y,A.m-1,A.d))/864e5):0;};
+const LIBRO0=()=>({cfg:{cuentas:[],unidades:[],plan:[],aux:[],repartos:[]},movs:[],saldos:{},cxc:{agencias:[],tarifas:[],vouchers:[],cobrosHoja:[],sinDinero:[]},soc:{contrapartes:[],delLibroHoja:[],sinDinero:[]},importes:[]});
+function normLibro(lb){
+  const d=LIBRO0(),o=lb&&typeof lb==="object"?lb:{};
+  const out={...d,...o,cfg:{...d.cfg,...(o.cfg||{})},cxc:{...d.cxc,...(o.cxc||{})},soc:{...d.soc,...(o.soc||{})}};
+  if(!out.saldos||typeof out.saldos!=="object"||Array.isArray(out.saldos))out.saldos={};
+  ["movs","importes"].forEach(k=>{if(!Array.isArray(out[k]))out[k]=[];});
+  out.movs.forEach(r=>{if(!r.id)r.id=uid();});
+  return out;
+}
+const L={
+  lb(S){return S.libro||(S.libro=LIBRO0());},
+  hay(S){return L.lb(S).movs.length>0||Object.keys(L.lb(S).saldos).length>0;},
+  cta(S,c){return L.lb(S).cfg.cuentas.find(x=>x.cuenta===c);},
+  plan(S,i,t){return L.lb(S).cfg.plan.find(p=>p.imput===i&&p.tipo===t);},
+  aux(S,a){return L.lb(S).cfg.aux.find(x=>x.aux===a);},
+  rep(S,r){return r?L.lb(S).cfg.repartos.find(x=>x.reparto===r):null;},
+  socUnidad(S,u){const x=L.lb(S).cfg.unidades.find(z=>z.unidad===u);return x?x.soc:E.socDeUnidad(S,u);},
+  unidadesDe(S,soc){const a=L.lb(S).cfg.unidades.filter(u=>u.soc===soc).map(u=>u.unidad);return a.length?a:(S.units||[]).filter(u=>u.soc===soc).map(u=>u.unidad);},
+  meses(S){const lb=L.lb(S);return [...new Set(lb.movs.map(r=>mesKey(r.fecha)).concat(Object.keys(lb.saldos)))].filter(Boolean).sort();},
+  mesesMovs(S){return new Set(L.lb(S).movs.map(r=>mesKey(r.fecha)));},
+  ultimoMes(S,y,m){const tope=`${y}-${String(m).padStart(2,"0")}`;const l=L.meses(S).filter(k=>k<=tope);return l.length?l[l.length-1]:"";},
+  tcFila(S,r,moneda){if(moneda==="ARS")return {tc:1,aviso:""};const t=n(r.tc);if(t>0)return {tc:t,aviso:""};const d=parseD(r.fecha)||{m:0};
+    const k=moneda==="USD"?E.tcUsd(S,d.m):moneda==="BRL"?E.tcBrl(S,d.m):0;return {tc:k,aviso:k>0?"usa el TC del mes":""};},
+  netoRaw(S,r){const c=L.cta(S,r.cuenta);const t=L.tcFila(S,r,c?c.moneda:"?").tc;const v=n(r.importe)*t;return r.tipo==="ingreso"?v:-v;},
+  idt(S){return memo("idt",()=>{const m={};L.lb(S).movs.forEach(r=>{if(blank(r.idt))return;const k=String(r.idt);m[k]=m[k]||{n:0,s:0};m[k].n++;m[k].s+=L.netoRaw(S,r);});return m;});},
+  /* Columnas grises de «movimientos» (O a AA) */
+  mov(S,r){
+    const c=L.cta(S,r.cuenta),moneda=c?c.moneda:"?",socCta=c?c.soc:"?";
+    const d=parseD(r.fecha)||{m:0,y:0};
+    const {tc,aviso:tcAviso}=L.tcFila(S,r,moneda);
+    const ars=n(r.importe)*tc,neto=r.tipo==="ingreso"?ars:-ars;
+    const p=L.plan(S,r.imput,r.timp);const ax=blank(r.aux)?null:L.aux(S,r.aux);
+    const auxTipo=blank(r.aux)?"":(ax?ax.tipo:"?");
+    const destino=blank(r.aux)?(p?p.destino:"?"):(ax?(VA_A[ax.tipo]||"Entre sociedades"):"?");
+    const reparto=p?(p.reparto||""):"";const rp=L.rep(S,reparto);
+    const bc=r.soc==="Compartido"?neto*(rp?rp.bc:0):r.soc===SOC_BC?neto:0;
+    const ar=r.soc==="Compartido"?neto*(rp?rp.ar:0):r.soc===SOC_AR?neto:0;
+    let X=0;
+    if(destino==="Interno")X=0;
+    else if(destino==="Entre sociedades")X=(!blank(r.idt)&&r.tipo==="ingreso")?0:-neto;
+    else if(r.soc==="Compartido")X=-neto*(socCta===SOC_BC?(rp?rp.ar:0):(rp?rp.bc:0));
+    else if(r.soc!==socCta&&(r.soc===SOC_BC||r.soc===SOC_AR))X=-neto;
+    const I=L.idt(S),it=blank(r.idt)?null:I[String(r.idt)];
+    let control="OK";
+    if(!c)control="CUENTA NO EXISTE";
+    else if(r.tipo!=="ingreso"&&r.tipo!=="egreso")control="TIPO INVÁLIDO";
+    else if(!p)control="IMPUTACIÓN NO EXISTE";
+    else if(p.aplica!=="ambos"&&p.aplica!==r.tipo)control="INGRESO/EGRESO EQUIVOCADO";
+    else if(!(n(r.importe)>0))control="IMPORTE INVÁLIDO";
+    else if(moneda!=="ARS"&&!(tc>0))control="FALTA TIPO DE CAMBIO";
+    else if(p.auxOblig==="sí"&&blank(r.aux))control="FALTA AUXILIAR";
+    else if(auxTipo==="?")control="AUXILIAR NO EXISTE";
+    else if(!blank(r.aux)&&!p.auxTipo)control="ESTA IMPUTACIÓN NO LLEVA AUXILIAR";
+    else if(!blank(r.aux)&&auxTipo!==p.auxTipo)control="AUXILIAR DE OTRO TIPO";
+    else if(![SOC_BC,SOC_AR,"Compartido"].includes(r.soc))control="SOCIEDAD INVÁLIDA";
+    else if(r.soc==="Compartido"&&!reparto)control="NO ES UN GASTO COMPARTIDO";
+    else if(r.soc!=="Compartido"&&reparto)control="TIENE QUE SER COMPARTIDO";
+    else if(!blank(r.unidad)&&L.socUnidad(S,r.unidad)!==r.soc)control="UNIDAD DE OTRA SOCIEDAD";
+    else if(destino==="Interno"&&blank(r.idt))control="FALTA ID DE TRANSFERENCIA";
+    else if(it&&it.n!==2)control="TRANSFERENCIA SIN SU OTRA PARTE";
+    let aviso="";
+    if(control==="OK"){
+      if(it&&destino==="Interno"&&Math.abs(it.s)>1)aviso="DIFERENCIA DE CAMBIO";
+      else if(r.tipo==="egreso"&&blank(r.comp)&&destino!=="Interno"&&r.imput!=="Gastos bancarios"&&r.imput!=="Impuestos")aviso="sin comprobante";
+      else if(X!==0&&destino!=="Entre sociedades")aviso="genera deuda entre sociedades";
+      else if(tcAviso)aviso="sin tipo de cambio en la fila: "+tcAviso;
+    }
+    return {moneda,socCta,tc,ars,neto,destino,planDestino:p?p.destino:"?",auxTipo,reparto,bc,ar,X,control,aviso,res:!!p&&!NO_RES.includes(p.destino),mes:d.m,anio:d.y,ym:mesKey(r.fecha)};
+  },
+  usd(S,v,moneda,m){const u=E.tcUsd(S,m);if(moneda==="USD")return n(v);if(!u)return 0;return moneda==="BRL"?n(v)*E.tcBrl(S,m)/u:n(v)/u;},
+  /* Hoja «saldos» del libro: saldo inicial + ingresos − egresos contra extracto o arqueo */
+  saldos(S,ym,depth=0){
+    const lb=L.lb(S),rows=lb.saldos[ym]||[];
+    const prevK=L.meses(S).filter(k=>k<ym).pop();
+    return lb.cfg.cuentas.map(c=>{
+      const s=rows.find(x=>x.cuenta===c.cuenta)||{};
+      const mv=lb.movs.filter(r=>r.cuenta===c.cuenta&&mesKey(r.fecha)===ym);
+      const ing=mv.filter(r=>r.tipo==="ingreso").reduce((a,r)=>a+n(r.importe),0),egr=mv.filter(r=>r.tipo==="egreso").reduce((a,r)=>a+n(r.importe),0);
+      let ini=n(s.ini),iniOrigen="planilla";
+      if(blank(s.ini)){ini=0;iniOrigen="sin dato";if(prevK&&depth<24){const p=L.saldos(S,prevK,depth+1).find(x=>x.cuenta===c.cuenta);if(p&&p.hay){ini=p.final;iniOrigen="cierre "+prevK;}}}
+      const calc=ini+ing-egr,ext=blank(s.ext)?null:n(s.ext),dif=ext===null?null:Math.round((ext-calc)*100)/100;
+      return {...c,ini,iniOrigen,ing,egr,calc,ext,dif,estado:ext===null?"SIN EXTRACTO":dif===0?"OK":"NO CIERRA",final:ext===null?calc:ext,hay:!!(rows.find(x=>x.cuenta===c.cuenta)||mv.length)};
+    });
+  },
+  /* ===== Cuentas a cobrar de agencias (CxC_Agencias) ===== */
+  socAgencia(S,a){const cnt={};L.lb(S).movs.filter(r=>r.aux===a&&r.tipo==="ingreso").forEach(r=>{const c=L.cta(S,r.cuenta);if(c)cnt[c.soc]=(cnt[c.soc]||0)+1;});const k=Object.entries(cnt).sort((x,y)=>y[1]-x[1])[0];return k?k[0]:SOC_BC;},
+  cxc(S,corte){
+    const lb=L.lb(S),X=lb.cxc;const agOf=a=>X.agencias.find(x=>x.agencia===a);
+    const tarifa=v=>{const a=agOf(v.agencia);const mon=a?a.moneda:"?";
+      const ok=t=>t.cat===v.cat&&t.moneda===mon&&(!t.desde||t.desde<=v.fecha)&&(!t.hasta||t.hasta>=v.fecha);
+      const esp=X.tarifas.filter(t=>ok(t)&&t.agencia===v.agencia);const gen=X.tarifas.filter(t=>ok(t)&&t.agencia==="(todas)");
+      return (esp.length?esp:gen).reduce((s,t)=>s+n(t.precio),0);};
+    const cnt={};X.vouchers.forEach(v=>{if(!blank(v.voucher)){const k=v.agencia+"|"+v.voucher;cnt[k]=(cnt[k]||0)+1;}});
+    const vou=X.vouchers.map(v=>{const a=agOf(v.agencia),t=tarifa(v),d=parseD(v.fecha);
+      const liq=(a?a.cod:"?")+"-"+(d?d.y+"-"+String(d.m).padStart(2,"0"):"?");
+      const control=!a?"AGENCIA SIN CONDICIONES":t===0?"SIN TARIFA":blank(v.voucher)?"SIN N° VOUCHER":cnt[v.agencia+"|"+v.voucher]>1?"DUPLICADO":"OK";
+      return {...v,moneda:a?a.moneda:"?",tarifa:t,importe:n(v.cant)*t,liq,control};});
+    const mm=L.mesesMovs(S);
+    const cobLib=lb.movs.filter(r=>r.imput==="Ventas"&&r.timp==="Cobranza agencias"&&!blank(r.aux)&&r.tipo==="ingreso").map(r=>({fecha:r.fecha,cuenta:r.cuenta,agencia:r.aux,concepto:r.concepto,ref:r.ref,importe:n(r.importe),moneda:(L.cta(S,r.cuenta)||{}).moneda||"?",origen:"Libro de dinero"}));
+    const cobH=X.cobrosHoja.filter(r=>!mm.has(mesKey(r.fecha))).map(r=>({...r,origen:"Hoja cobros_del_libro"}));
+    const cobros=[...cobLib,...cobH].map(r=>{const a=agOf(r.agencia);return {...r,control:!a?"AGENCIA SIN CONDICIONES":r.moneda!==a.moneda?"OTRA MONEDA":"OK"};}).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
+    const sd=X.sinDinero.map(r=>{const ret=/^retenci/i.test(r.tipo||"");return {...r,control:!agOf(r.agencia)?"AGENCIA NO EXISTE":!(n(r.importe)>0)?"IMPORTE INVÁLIDO":ret&&blank(r.comp)?"FALTA CERTIFICADO":!ret&&blank(r.aprob)?"SIN APROBACIÓN":"OK"};});
+    const map={};vou.forEach(v=>{if(!map[v.liq])map[v.liq]={liq:v.liq,agencia:v.agencia,mes:mesKey(v.fecha)+"-01",pax:0,importe:0};map[v.liq].pax+=n(v.cant);map[v.liq].importe+=v.importe;});
+    const liqs=Object.values(map).sort((a,b)=>String(a.agencia).localeCompare(String(b.agencia))||a.mes.localeCompare(b.mes));
+    const dispo=a=>cobros.filter(r=>r.agencia===a&&r.fecha<=corte).reduce((s,r)=>s+n(r.importe),0)+sd.filter(r=>r.agencia===a&&r.fecha<=corte).reduce((s,r)=>s+n(r.importe),0);
+    liqs.forEach(l=>{const a=agOf(l.agencia);l.moneda=a?a.moneda:"?";l.vto=addDays(eom(l.mes),a?n(a.plazo):0);
+      const prev=liqs.filter(x=>x.agencia===l.agencia&&x.mes<l.mes).reduce((s,x)=>s+x.importe,0);
+      l.cancelado=Math.max(0,Math.min(l.importe,dispo(l.agencia)-prev));l.saldo=Math.round((l.importe-l.cancelado)*100)/100;
+      l.dias=l.saldo<=0?0:Math.max(0,daysBetween(l.vto,corte));
+      l.estado=l.saldo===0?"Cancelada":(l.dias>0?"Vencida":"A vencer")+(l.cancelado>0?" · pago parcial":"");});
+    const nombres=[...new Set([...X.agencias.map(a=>a.agencia),...liqs.map(l=>l.agencia)])];
+    const ag=nombres.map(a=>{const ls=liqs.filter(l=>l.agencia===a);const b=f=>ls.filter(f).reduce((s,l)=>s+l.saldo,0);
+      const r={agencia:a,moneda:(agOf(a)||{}).moneda||"?",soc:L.socAgencia(S,a),aVencer:b(l=>l.dias===0),d30:b(l=>l.dias>=1&&l.dias<=30),d60:b(l=>l.dias>=31&&l.dias<=60),d90:b(l=>l.dias>=61&&l.dias<=90),mas90:b(l=>l.dias>90)};
+      r.total=r.aVencer+r.d30+r.d60+r.d90+r.mas90;r.favor=Math.max(0,dispo(a)-ls.reduce((s,l)=>s+l.importe,0));return r;});
+    return {corte,vou,cobros,sd,liqs,ag};
+  },
+  /* ===== Cuentas corrientes de socios y sociedades ===== */
+  socios(S,corte){
+    const lb=L.lb(S),mm=L.mesesMovs(S);
+    const fromLib=lb.movs.map(r=>[r,L.mov(S,r)]).filter(([,c])=>c.destino==="Socios"||c.destino==="Entre sociedades"||c.X!==0)
+      .map(([r,c])=>({fecha:r.fecha,cuenta:r.cuenta,tipo:r.tipo,concepto:r.concepto,soc:r.soc,imput:r.imput,aux:r.aux,socCta:c.socCta,neto:c.neto,destino:c.destino,deuda:c.X,origen:"Libro de dinero"}));
+    const fromH=lb.soc.delLibroHoja.filter(r=>!mm.has(mesKey(r.fecha))).map(r=>({...r,origen:"Hoja del_libro"}));
+    const dl=[...fromLib,...fromH].map(r=>{const M=r.destino==="Socios"?r.soc:r.socCta;
+      const N=r.destino==="Socios"||r.destino==="Entre sociedades"?r.aux:(r.socCta===SOC_BC?SOC_AR:SOC_BC);
+      const O=r.destino==="Socios"?-n(r.neto):n(r.deuda);return {...r,M,N,O};}).filter(r=>r.O!==0);
+    const cpsL=lb.soc.contrapartes.length?lb.soc.contrapartes:[{nombre:SOC_BC,tipo:"Sociedad"},{nombre:SOC_AR,tipo:"Sociedad"}];
+    const existe=x=>cpsL.some(c=>c.nombre===x);
+    const sdn=lb.soc.sinDinero.map(r=>({...r,I:r.sentido==="La sociedad le dio"?n(r.importe):-n(r.importe),
+      control:!existe(r.contra)?"CONTRAPARTE NO EXISTE":r.soc===r.contra?"MISMA SOCIEDAD":!(n(r.importe)>0)?"IMPORTE INVÁLIDO":blank(r.aprob)?"SIN APROBACIÓN":blank(r.comp)?"sin comprobante":"OK"}));
+    const extra=[...new Set([...dl.map(r=>r.N),...sdn.map(r=>r.contra)])].filter(x=>x&&!existe(x)).map(x=>({nombre:x,tipo:"(no está en la lista)"}));
+    const sal=(soc,cp,src)=>{if(soc===cp)return null;let v=0;
+      if(src!=="mano")v+=dl.filter(r=>r.M===soc&&r.N===cp&&r.fecha<=corte).reduce((a,r)=>a+r.O,0)-dl.filter(r=>r.M===cp&&r.N===soc&&r.fecha<=corte).reduce((a,r)=>a+r.O,0);
+      if(src!=="libro")v+=sdn.filter(r=>r.soc===soc&&r.contra===cp&&r.fecha<=corte).reduce((a,r)=>a+r.I,0)-sdn.filter(r=>r.soc===cp&&r.contra===soc&&r.fecha<=corte).reduce((a,r)=>a+r.I,0);
+      return v;};
+    const rows=[...cpsL,...extra].map(cp=>({...cp,bc:sal(SOC_BC,cp.nombre),ar:sal(SOC_AR,cp.nombre),
+      libro:n(sal(SOC_BC,cp.nombre,"libro"))+n(sal(SOC_AR,cp.nombre,"libro")),mano:n(sal(SOC_BC,cp.nombre,"mano"))+n(sal(SOC_AR,cp.nombre,"mano"))}));
+    return {corte,dl,sdn,rows};
+  },
+  /* Hoja «entre_sociedades» del libro, por mes. Positivo = Arboris le debe a Bajo Cero */
+  entre(S){
+    const M=[...Array(12)].map((_,i)=>i+1);
+    const rows=L.lb(S).movs.map(r=>[r,L.mov(S,r)]).filter(([,c])=>c.anio===S.year);
+    const f=(m,pred)=>rows.filter(([r,c])=>c.mes===m&&pred(r,c)).reduce((a,[,c])=>a+c.X,0);
+    const comp=M.map(m=>f(m,(r,c)=>r.soc==="Compartido"&&c.socCta===SOC_BC)-f(m,(r,c)=>r.soc==="Compartido"&&c.socCta===SOC_AR));
+    const cruz=M.map(m=>f(m,(r,c)=>c.socCta===SOC_BC&&r.soc===SOC_AR)-f(m,(r,c)=>c.socCta===SOC_AR&&r.soc===SOC_BC));
+    const prest=M.map(m=>f(m,(r,c)=>c.socCta===SOC_BC&&c.destino==="Entre sociedades")-f(m,(r,c)=>c.socCta===SOC_AR&&c.destino==="Entre sociedades"));
+    const neto=M.map((_,i)=>comp[i]+cruz[i]+prest[i]);let acc=n(S.esInicial);
+    const saldo=neto.map(v=>acc+=v);
+    const quien=saldo.map(v=>Math.round(v)===0?"Sin saldo":v>0?"Arboris debe a BC":"BC debe a Arboris");
+    return {comp,cruz,prest,neto,saldo,quien};
+  }
+};
+/* Resultado de gestión por sociedad, ahora desde el libro de dinero (plan de cuentas del libro) */
+E.resultado=function(S,soc){
+  const M=[...Array(12)].map((_,i)=>i+1),rows=[],k=soc===SOC_BC?"bc":"ar",lb=L.lb(S);
+  const all=lb.movs.map(r=>[r,L.mov(S,r)]).filter(([,c])=>c.anio===S.year);
+  const res=all.filter(([,c])=>c.res);
+  const sum=(list,m,f,sg)=>list.filter(([r,c])=>c.mes===m&&f(r,c)).reduce((a,[,c])=>a+sg*c[k],0);
+  const unidades=L.unidadesDe(S,soc);
+  const ingL=res.filter(([r])=>r.tipo==="ingreso");
+  const ing=unidades.map(u=>({label:"Ingresos "+u,unidad:u,vals:M.map(m=>sum(ingL,m,r=>r.unidad===u,1))}));
+  const sinU=M.map(m=>sum(ingL,m,r=>!unidades.includes(r.unidad),1));
+  if(sinU.some(v=>Math.abs(v)>0.005))ing.push({label:"Ingresos sin unidad",vals:sinU});
+  const totIng=M.map((_,i)=>ing.reduce((a,r)=>a+r.vals[i],0));
+  rows.push({label:"Ingresos",kind:"head"});ing.forEach(r=>rows.push({...r,kind:"item"}));rows.push({label:"Total ingresos",kind:"total",vals:totIng});
+  rows.push({label:"Gastos",kind:"head"});
+  const egL=res.filter(([r])=>r.tipo==="egreso"&&r.imput!=="Inversiones y mejoras");
+  const imps=[...new Set(lb.cfg.plan.filter(p=>p.aplica!=="ingreso"&&!NO_RES.includes(p.destino)&&p.imput!=="Inversiones y mejoras").map(p=>p.imput))];
+  const grupos=imps.map(g=>{
+    const items=lb.cfg.plan.filter(p=>p.imput===g&&p.aplica!=="ingreso").map(p=>({label:p.tipo,vals:M.map(m=>sum(egL,m,r=>r.imput===g&&r.timp===p.tipo,-1))}));
+    return {label:g,items,vals:M.map((_,i)=>items.reduce((a,x)=>a+x.vals[i],0))};});
+  grupos.forEach(g=>{rows.push({label:g.label,kind:"group",vals:g.vals});g.items.forEach(it=>rows.push({...it,kind:"sub",grupo:g.label}));});
+  const totG=M.map((_,i)=>grupos.reduce((a,g)=>a+g.vals[i],0));
+  rows.push({label:"Total gastos",kind:"total",vals:totG});
+  const resu=M.map((_,i)=>totIng[i]-totG[i]);
+  const inv=M.map(m=>sum(all,m,r=>r.imput==="Inversiones y mejoras"&&r.tipo==="egreso",-1));
+  const saldo=M.map((_,i)=>resu[i]-inv[i]);
+  const tc=M.map(m=>E.tcUsd(S,m));
+  const usd=M.map((_,i)=>tc[i]?saldo[i]/tc[i]:0);
+  rows.push({label:"Resultado del período",kind:"result",vals:resu});
+  rows.push({label:"Inversiones y mejoras",kind:"item",vals:inv});
+  rows.push({label:"Saldo (resultado − inversiones)",kind:"result",vals:saldo});
+  rows.push({label:"TC USD del mes",kind:"tc",vals:tc});
+  rows.push({label:"Saldo en dólares",kind:"usd",vals:usd});
+  let acc=0,accU=0;
+  rows.push({label:"Saldo acumulado",kind:"acc",vals:saldo.map(v=>acc+=v)});
+  rows.push({label:"Saldo acumulado en dólares",kind:"accusd",vals:usd.map(v=>accU+=v)});
+  return {rows,totIng,totG,res:resu,inv,saldo,usd,tc};
+};
+E.entreSociedades=S=>L.entre(S);
+/*LIBRO-END*/
+
+const SEED={"year":2026,"month":11,"tc":[{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null},{"usd":null,"brl":null}],"plan":[],"units":[],"cuentas":[],"pe":{"bc":{"precio":[null,null,null,null,null,null,null,null,null,null,null,null],"cv":[0,0,0,0,0,0,0,0,0,0,0,0]},"ar":{"precio":[null,null,null,null,null,null,null,null,null,null,null,null],"cv":[0,0,0,0,0,0,0,0,0,0,0,0]}},"esInicial":0,"diario":[],"gastos":[],"saldos":[],"pendientes":[],"pasajeros":[],"pnDiario":[],"cajaBA":[],"cotizaciones":[],"libro":null};
 
 /* ---------- Utilidades ---------- */
 const $=id=>document.getElementById(id);
@@ -408,6 +612,24 @@ function memo(key,fn){const c=MEMO[key];if(c&&c.rev===REV)return c.v;const v=fn(
 const RES=soc=>memo("res"+soc,()=>E.resultado(S,soc));
 const EQ=soc=>memo("eq"+soc,()=>E.equilibrio(S,soc));
 const ES=()=>memo("es",()=>E.entreSociedades(S));
+{const f=L.mov;L.mov=(St,r)=>{const c=r.__mov;if(c&&c.rev===REV)return c.v;const v=f(St,r);Object.defineProperty(r,"__mov",{value:{rev:REV,v},enumerable:false,configurable:true,writable:true});return v;};}
+/* Fecha de corte: último día del mes de cierre elegido (o hoy, si el mes todavía no terminó) */
+const CORTE=()=>{const f=eom(`${YR()}-${String(MON()).padStart(2,"0")}-01`),h=todayISO();return f>h?h:f;};
+const CXC=c=>memo("cxc"+c,()=>L.cxc(S,c));
+const SOCIOS=c=>memo("soc"+c,()=>L.socios(S,c));
+/* Todas las cuentas a cobrar y pagar: carga manual + agencias + socios y sociedades (del libro) */
+function PEND(){return memo("pend"+CORTE(),()=>{
+  const out=[],corte=CORTE();
+  S.pendientes.filter(p=>p.estado==="Pendiente").forEach(p=>out.push({soc:p.soc,tipo:p.tipo,contraparte:p.contraparte,detalle:p.detalle,monto:n(p.monto),moneda:p.moneda,vto:p.vto,ars:E.pendiente(S,p).ars,origen:"Carga manual"}));
+  CXC(corte).liqs.filter(l=>l.saldo>0.5).forEach(l=>out.push({soc:L.socAgencia(S,l.agencia),tipo:"A cobrar",contraparte:l.agencia,detalle:"Liquidación "+l.liq+" · "+l.estado,monto:l.saldo,moneda:MON_MAP[l.moneda]||"$",vto:l.vto,ars:agArs(l.saldo,l.moneda),origen:"Agencias"}));
+  SOCIOS(corte).rows.forEach(r=>{
+    if(r.tipo==="Sociedad"){if(r.nombre!==SOC_AR||!r.bc||Math.abs(r.bc)<0.5)return;const v=r.bc;
+      out.push({soc:SOC_BC,tipo:v>0?"A cobrar":"A pagar",contraparte:SOC_AR,detalle:"Cuenta entre sociedades",monto:Math.abs(v),moneda:"$",ars:Math.abs(v),origen:"Socios y sociedades"});
+      out.push({soc:SOC_AR,tipo:v>0?"A pagar":"A cobrar",contraparte:SOC_BC,detalle:"Cuenta entre sociedades",monto:Math.abs(v),moneda:"$",ars:Math.abs(v),origen:"Socios y sociedades"});return;}
+    [[SOC_BC,r.bc],[SOC_AR,r.ar]].forEach(([s,v])=>{if(v&&Math.abs(v)>=0.5)out.push({soc:s,tipo:v>0?"A cobrar":"A pagar",contraparte:r.nombre,detalle:"Cuenta corriente "+String(r.tipo||"").toLowerCase(),monto:Math.abs(v),moneda:"$",ars:Math.abs(v),origen:"Socios y sociedades"});});});
+  return out;});}
+const agArs=(v,mo)=>mo==="USD"?v*E.tcUsd(S,MON()):mo==="BRL"?v*E.tcBrl(S,MON()):v;
+const pendTot=(soc,tipo)=>PEND().filter(p=>p.soc===soc&&p.tipo===tipo).reduce((a,p)=>a+p.ars,0);
 
 function normalize(s){
   const d=JSON.parse(JSON.stringify(SEED));
@@ -416,6 +638,7 @@ function normalize(s){
   ["tc","plan","units","cuentas"].forEach(k=>{if(!Array.isArray(out[k])||!out[k].length)out[k]=d[k];});
   while(out.tc.length<12)out.tc.push({usd:null,brl:null});
   out.pe=out.pe||d.pe;out.year=Number(out.year)||d.year;out.month=Number(out.month)||d.month;
+  out.libro=normLibro(out.libro);
   return out;
 }
 
@@ -498,7 +721,7 @@ $("pwSave").onclick=async()=>{const a=$("pw1").value,c=$("pw2").value;
 window.addEventListener("beforeunload",e=>{if(user&&($("saveDot").classList.contains("busy")||$("saveDot").classList.contains("err"))){e.preventDefault();e.returnValue="";}});
 
 /* ---------- Navegación ---------- */
-const PAGES=[["inicio","Inicio","⌂"],["registros","Registros","▤"],["cambio","Cambio","⇄"],["estado","Estado","◔"],["resumen","Resumen","◕"],["resultados","Resultados","≡"],["pasajeros","Pasajeros","↗"],["config","Configuración","⚙"]];
+const PAGES=[["inicio","Inicio","⌂"],["ventas","Ventas","🎟"],["gastos","Gastos","🧾"],["pasajeros","Pasajeros","↗"],["cobrar","Cuentas a cobrar y pagar","⏳"],["resultados","Resultados","≡"],["libro","Libro de Dinero","▤"],["config","Configuración","⚙"]];
 let PAGE="inicio";
 const RENDER={};
 function renderTabs(){$("tabs").innerHTML=PAGES.map(([id,l,ic])=>`<button type="button" class="${id===PAGE?"active":""}" data-go="${id}"><span class="ic">${ic}</span>${l}</button>`).join("");
@@ -539,20 +762,20 @@ function saldoCuenta(soc,cta,m){const r=S.saldos.filter(x=>x.soc===soc&&x.cuenta
 let pnSoloDatos=true;
 RENDER.inicio=function(){
   const m=MON(),y=YR(),bc=RES(SOC_BC),ar=RES(SOC_AR),i=m-1;
-  const mSal=E.ultimoMesConSaldos(S,m);
-  const cajas=soc=>S.cuentas.filter(c=>c.soc===soc).map(c=>({...c,s:saldoCuenta(soc,c.cuenta,mSal)}));
+  const mSalK=L.ultimoMes(S,y,m),mSal=mSalK?Number(mSalK.slice(5,7)):0,salL=mSalK?L.saldos(S,mSalK):[];
+  const cajas=soc=>salL.filter(c=>c.soc===soc).map(c=>({...c,s:c.hay?{saldo:c.final,usd:L.usd(S,c.final,c.moneda,mSal),estado:c.estado}:null}));
   const cBC=cajas(SOC_BC),cAR=cajas(SOC_AR);
   const totU=l=>l.reduce((a,c)=>a+(c.s?c.s.usd:0),0);
   const resTot=bc.res[i]+ar.res[i];
   const cajaCard=(soc,list,cls)=>{const tot=totU(list);const pal=cls==="bc"?BCP:ARP;
     return `<div class="card ${cls}"><div class="split"><h3>Saldos de cajas · ${soc}</h3><span class="tag ${cls}">${mSal?"Cierre "+MESES[mSal-1]:"Sin saldos"}</span></div>
-    <p class="sub">${mSal&&mSal!==m?`No hay saldos cargados para ${MESES[m-1]}: se muestra el último cierre disponible.`:"Saldo de cada cuenta al último día del mes, con su equivalente en dólares (TC promedio del mes)."}</p>
+    <p class="sub">${!mSalK?"Todavía no se cargó el libro de dinero.":mSalK!==`${y}-${String(m).padStart(2,"0")}`?`El libro no tiene ${MESES[m-1]} ${y}: se muestra ${MESES[mSal-1]} ${mSalK.slice(0,4)}.`:"Saldo de cada cuenta a fin de mes según el libro (extracto o arqueo; si falta, el calculado), con su equivalente en dólares."}</p>
     <div class="bar" style="margin-bottom:10px">${list.map((c,k)=>c.s&&c.s.usd>0?`<i title="${esc(c.cuenta)}" style="width:${(c.s.usd/tot*100).toFixed(2)}%;background:${pal[k%pal.length]}"></i>`:"").join("")}</div>
-    <div class="list">${list.map((c,k)=>`<div class="it"><span class="k"><span class="legend-dot" style="background:${pal[k%pal.length]}"></span>${ctaName(c.cuenta)}</span><span class="v">${c.s?cur(c.s.saldo,c.moneda):'<span class="muted">sin dato</span>'}${c.s&&c.moneda!=="USD"?`<small>${usd(c.s.usd)}</small>`:""}</span></div>`).join("")}
+    <div class="list">${list.map((c,k)=>`<div class="it"><span class="k"><span class="legend-dot" style="background:${pal[k%pal.length]}"></span>${esc(c.nombre||c.cuenta)}${c.s&&c.s.estado==="NO CIERRA"?' <span class="pill bad">no cierra</span>':""}</span><span class="v">${c.s?cur(c.s.saldo,MON_MAP[c.moneda]||c.moneda):'<span class="muted">sin dato</span>'}${c.s&&c.moneda!=="USD"?`<small>${usd(c.s.usd)}</small>`:""}</span></div>`).join("")}
     <div class="it" style="border-top:2px solid var(--line);margin-top:4px"><span class="k"><b>Total ${socShort(soc)}</b></span><span class="v" style="font-size:16px">${usd(tot)}</span></div></div></div>`;};
-  const pendList=S.pendientes.filter(p=>p.estado==="Pendiente").sort((a,b)=>String(a.vto).localeCompare(String(b.vto)));
+  const pendList=PEND().slice().sort((a,b)=>String(a.vto||"9").localeCompare(String(b.vto||"9"))||b.ars-a.ars);
   const hoy=todayISO();
-  const pend=soc=>({cob:E.pendientesTot(S,soc,"A cobrar"),pag:E.pendientesTot(S,soc,"A pagar")});
+  const pend=soc=>({cob:pendTot(soc,"A cobrar"),pag:pendTot(soc,"A pagar")});
   const pB=pend(SOC_BC),pA=pend(SOC_AR);
   const paxBox=(u,soc,cls)=>{const a=E.pasajerosMes(S,u,y,m),b=E.pasajerosMes(S,u,y-1,m);
     let acc=0,accP=0;for(let k=1;k<=m;k++){acc+=E.pasajerosMes(S,u,y,k);accP+=E.pasajerosMes(S,u,y-1,k);}
@@ -568,7 +791,7 @@ RENDER.inicio=function(){
   const row=(lab,a,kind)=>{const v=k=>a[k];return `<tr class="${kind||""}"><td>${lab}</td>${[bc,ar].map((R,ix)=>{const arr=R[a];const acc=arr.slice(0,m).reduce((s,x)=>s+x,0);const fn=a==="usd"?usd:money;return `<td class="n">${fn(arr[i])}</td><td class="n muted">${m>1?fn(arr[i-1]):"—"}</td><td class="n">${fn(acc)}</td>`;}).join("")}</tr>`;};
   $("pg-inicio").innerHTML=`
   <div class="page-head"><div><h2>Inicio · ${MESES[m-1]} ${y}</h2><p>Foto del cierre: saldos de cajas, cuentas pendientes, cómo viene el mes, pasajeros, fotos y la captación sobre los visitantes del Parque Nacional Iguazú.</p></div>
-    <div class="toolbar"><button class="btn ghost" onclick="go('registros')">▤ Cargar registros</button><button class="btn ghost" onclick="window.print()">Imprimir</button></div></div>
+    <div class="toolbar"><button class="btn ghost" onclick="go('libro')">⬆ Cargar libro de dinero</button><button class="btn ghost" onclick="window.print()">Imprimir</button></div></div>
   <div class="grid g4">
     <div class="kpi bc"><div class="l"><span>Ingresos del mes</span>${pillSoc(SOC_BC)}</div><div class="v">${money(bc.totIng[i])}</div><div class="d">vs mes anterior ${varTag(m>1?varPct(bc.totIng[i],bc.totIng[i-1]):null)}</div></div>
     <div class="kpi ar"><div class="l"><span>Ingresos del mes</span>${pillSoc(SOC_AR)}</div><div class="v">${money(ar.totIng[i])}</div><div class="d">vs mes anterior ${varTag(m>1?varPct(ar.totIng[i],ar.totIng[i-1]):null)}</div></div>
@@ -578,18 +801,18 @@ RENDER.inicio=function(){
   <div class="card mix" style="margin-top:16px" id="fxCard"></div>
   <div class="grid g2" style="margin-top:16px">${cajaCard(SOC_BC,cBC,"bc")}${cajaCard(SOC_AR,cAR,"ar")}</div>
   <div class="grid g3" style="margin-top:16px">
-    <div class="card mix span2"><h3>Cómo viene el mes</h3><p class="sub">Ingresos del Diario menos gastos imputados a cada sociedad (según el plan de cuentas). Las inversiones no son gasto: se restan aparte para llegar al saldo.</p>
+    <div class="card mix span2"><h3>Cómo viene el mes</h3><p class="sub">Ingresos menos gastos de cada sociedad según el libro de dinero (los compartidos ya repartidos). Las inversiones no son gasto: se restan aparte para llegar al saldo.</p>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th class="n" style="color:var(--bc-700)">BC · ${MES3[i]}</th><th class="n">Mes ant.</th><th class="n">Acum. año</th><th class="n" style="color:var(--ar-700)">Arboris · ${MES3[i]}</th><th class="n">Mes ant.</th><th class="n">Acum. año</th></tr></thead><tbody>
       ${row("Ingresos","totIng")}${row("Gastos","totG")}${row("Resultado","res","res")}${row("Inversiones y mejoras","inv")}${row("Saldo en USD","usd","tot")}
       </tbody></table></div>
       <div class="chart-box sm" style="margin-top:14px"><canvas id="chMes"></canvas></div></div>
-    <div class="card"><h3>Cuentas a cobrar y a pagar</h3><p class="sub">Solo las que están en estado «Pendiente» (en $).</p>
+    <div class="card"><h3>Cuentas a cobrar y a pagar</h3><p class="sub">Agencias, socios y sociedades (del libro) más las pendientes cargadas a mano, al ${fd(CORTE())}. En $.</p>
       <div class="grid g2" style="gap:10px">
         <div class="kpi bc"><div class="l">BC · Neto</div><div class="v" style="font-size:18px" >${money(pB.cob-pB.pag)}</div><div class="d">Cobrar ${money(pB.cob)}<br>Pagar ${money(pB.pag)}</div></div>
         <div class="kpi ar"><div class="l">Arboris · Neto</div><div class="v" style="font-size:18px">${money(pA.cob-pA.pag)}</div><div class="d">Cobrar ${money(pA.cob)}<br>Pagar ${money(pA.pag)}</div></div>
       </div>
-      <div class="list" style="margin-top:10px;max-height:240px;overflow:auto">${pendList.length?pendList.map(p=>`<div class="it"><span class="k" style="flex-direction:column;align-items:flex-start;gap:2px"><span>${pillSoc(p.soc)} <span class="pill ${p.tipo==="A cobrar"?"ok":"warn"}">${esc(p.tipo)}</span> ${p.vto&&p.vto<hoy?'<span class="pill bad">Vencido</span>':""}</span><span>${esc(p.contraparte||"")} <small class="muted">${esc(p.detalle||"")}</small></span></span><span class="v">${cur(p.monto,p.moneda)}<small>vto ${fd(p.vto)}</small></span></div>`).join(""):'<div class="empty">No hay cuentas pendientes.</div>'}</div>
-      <div class="toolbar" style="margin-top:8px"><button class="btn ghost sm" onclick="openReg('pendientes')">Ver / cargar pendientes</button></div></div>
+      <div class="list" style="margin-top:10px;max-height:240px;overflow:auto">${pendList.length?pendList.map(p=>`<div class="it"><span class="k" style="flex-direction:column;align-items:flex-start;gap:2px"><span>${pillSoc(p.soc)} <span class="pill ${p.tipo==="A cobrar"?"ok":"warn"}">${esc(p.tipo)}</span> ${p.vto&&p.vto<hoy?'<span class="pill bad">Vencido</span>':""}</span><span>${esc(p.contraparte||"")} <small class="muted">${esc(p.detalle||"")}</small></span></span><span class="v">${cur(p.monto,p.moneda)}<small>${p.vto?"vto "+fd(p.vto):esc(p.origen)}</small></span></div>`).join(""):'<div class="empty">No hay cuentas pendientes.</div>'}</div>
+      <div class="toolbar" style="margin-top:8px"><button class="btn ghost sm" onclick="go('cobrar')">Ver detalle / cargar pendientes</button></div></div>
   </div>
   <div class="grid g4" style="margin-top:16px">
     ${paxBox("Icebar",SOC_BC,"bc")}${paxBox("Fly Park",SOC_AR,"ar")}
@@ -612,85 +835,63 @@ RENDER.inicio=function(){
   renderFxInicio();
 };
 /* ---------- Tipo de cambio del mes (Inicio) ----------
-   Dólar y real: API oficial del BCRA (Estadísticas Cambiarias v1.0).
-   tipoCotizacion = pesos por unidad de moneda (dólar: referencia Com. A 3500).
-   Blue: no existe fuente oficial (mercado informal) → dolarapi.com. */
-const FXM={cache:{},blue:null,blueSt:"idle",blueErr:""};
-const BCRA_API="https://api.bcra.gob.ar/estadisticascambiarias/v1.0/Cotizaciones/";
-const fx2=v=>v?"$ "+nf2.format(v):"—";
-function parseBcra(j,mon){return (j?.results||[]).map(r=>{const d=(r.detalle||[]).find(x=>x.codigoMoneda===mon)||(r.detalle||[])[0];return {fecha:String(r.fecha||"").slice(0,10),valor:n(d?.tipoCotizacion)};}).filter(x=>x.fecha&&x.valor>0).sort((a,b)=>a.fecha.localeCompare(b.fecha));}
-async function bcraSerie(mon,desde,hasta){
-  try{const r=await fetch(`${BCRA_API}${mon}?fechadesde=${desde}&fechahasta=${hasta}&limit=1000`,{cache:"no-store"});
-    if(!r.ok)throw new Error("HTTP "+r.status);return {serie:parseBcra(await r.json(),mon),via:"BCRA"};}
-  catch(e){
-    if(!sb)throw e;
-    const {data,error}=await sb.functions.invoke("ep-cotizaciones",{body:{moneda:mon,desde,hasta}});
-    if(error||data?.error){let m=data?.error||error.message;try{const j=await error.context.json();m=j.error||m;}catch(_){}
-      throw new Error("No se pudo consultar al BCRA desde el navegador ni desde el servidor ("+m+"). Revisá que la función «ep-cotizaciones» esté desplegada.");}
-    return {serie:parseBcra(data,mon),via:"BCRA (vía servidor)"};}
-}
-async function blueSerie(desde,hasta){
-  const filtra=a=>(a||[]).map(x=>({fecha:String(x.fecha||"").slice(0,10),valor:n(x.venta)})).filter(x=>x.fecha>=desde&&x.fecha<=hasta&&x.valor>0).sort((a,b)=>a.fecha.localeCompare(b.fecha));
-  try{const r=await fetch("https://api.argentinadatos.com/v1/cotizaciones/dolares/blue",{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);return {serie:filtra(await r.json()),via:"ArgentinaDatos"};}
-  catch(e){
-    try{if(!sb)throw e;const {data,error}=await sb.functions.invoke("ep-cotizaciones",{body:{moneda:"BLUE",desde,hasta}});if(error||data?.error)throw new Error(data?.error||error.message);
-      return {serie:parseBcra(data,"BLUE"),via:"ArgentinaDatos (vía servidor)"};}
-    catch(e2){const reg=(S.cotizaciones||[]).filter(r=>r.fecha>=desde&&r.fecha<=hasta&&n(r.blueV)).map(r=>({fecha:r.fecha,valor:n(r.blueV)})).sort((a,b)=>a.fecha.localeCompare(b.fecha));
-      return {serie:reg,via:"cotizaciones registradas en Cambio",parcialFuente:true};}}
-}
+   Dólar blue: SOLO cotizacion-dolar.com.ar (histórico 2026). Real: SOLO es.investing.com (USD/BRL).
+   Esas páginas no dejan que el navegador las lea directo, así que la lectura la hace la función
+   segura «ep-cotizaciones» de Supabase y devuelve los valores ya ordenados. */
+const FXM={cache:{}};
+async function cotiz(body){
+  if(!sb)throw new Error("Sin conexión con el servidor.");
+  const {data,error}=await sb.functions.invoke("ep-cotizaciones",{body});
+  if(error||data?.error){let m=data?.error||error?.message||"error";try{const j=await error.context.json();m=j.error||m;}catch(_){}
+    if(/Failed to send|not found|404/i.test(m))m="No se encontró la función «ep-cotizaciones» en Supabase. Revisá que esté desplegada.";throw new Error(m);}
+  return data;}
 async function cargarFxMes(y,m){
   const key=y+"-"+m;FXM.cache[key]={st:"loading"};
-  const desde=`${y}-${String(m).padStart(2,"0")}-01`,fin=`${y}-${String(m).padStart(2,"0")}-${String(new Date(y,m,0).getDate()).padStart(2,"0")}`;
-  const hoy=todayISO(),hasta=fin<hoy?fin:hoy;
-  try{
-    if(desde>hoy)FXM.cache[key]={st:"ok",usd:[],brl:[],blue:[],via:"BCRA",futuro:true};
-    else{const [u,r,bl]=await Promise.all([bcraSerie("USD",desde,hasta),bcraSerie("BRL",desde,hasta),blueSerie(desde,hasta).catch(()=>({serie:[],via:"sin datos"}))]);
-      FXM.cache[key]={st:"ok",usd:u.serie,brl:r.serie,blue:bl.serie,blueVia:bl.via,blueParcial:!!bl.parcialFuente,via:u.via,parcial:hasta<fin};}
-  }catch(e){FXM.cache[key]={st:"err",err:e.message||String(e)};}
+  const [bl,br]=await Promise.allSettled([cotiz({fuente:"blue",anio:y,mes:m}),cotiz({fuente:"brl",anio:y,mes:m})]);
+  FXM.cache[key]={st:"ok",blue:bl.status==="fulfilled"?bl.value:{error:bl.reason?.message||String(bl.reason)},brl:br.status==="fulfilled"?br.value:{error:br.reason?.message||String(br.reason)}};
   if(PAGE==="inicio"&&MON()===m&&YR()===y)renderFxInicio();
-}
-async function cargarBlue(){
-  FXM.blueSt="loading";
-  try{const r=await fetch("https://dolarapi.com/v1/dolares/blue",{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);FXM.blue=await r.json();FXM.blueSt="ok";}
-  catch(e){FXM.blueSt="err";FXM.blueErr=e.message||String(e);}
-  if(PAGE==="inicio")renderFxInicio();
 }
 function renderFxInicio(){
   const box=$("fxCard");if(!box)return;
   const y=YR(),m=MON(),key=y+"-"+m,c=FXM.cache[key];
   if(!c)cargarFxMes(y,m);
-  if(FXM.blueSt==="idle")cargarBlue();
   const st=a=>{if(!a||!a.length)return null;const v=a.map(x=>x.valor);return {avg:v.reduce((s,x)=>s+x,0)/v.length,min:Math.min(...v),max:Math.max(...v),n:v.length,last:a[a.length-1]};};
-  const U=c?.st==="ok"?st(c.usd):null,B=c?.st==="ok"?st(c.brl):null,BL=c?.st==="ok"?st(c.blue):null;
-  const bl=FXM.blue,tcU=E.tcUsd(S,m),tcB=E.tcBrl(S,m);
+  const enMes=a=>(a||[]).filter(x=>{const d=parseD(x.fecha);return d&&d.y===y&&d.m===m;}).sort((p,q)=>p.fecha.localeCompare(q.fecha));
   const cargando='<div class="v" style="font-size:16px;color:var(--muted)">Consultando…</div>';
-  const sinDato=c?.futuro?"El mes todavía no empezó.":"El BCRA no publicó cotizaciones en este período.";
-  const usdBox=!c||c.st==="loading"?cargando:c.st==="err"?`<div class="d status err">${esc(c.err)}</div>`:U?`<div class="v">${fx2(U.avg)}</div><div class="d">${U.n} días hábiles${c.parcial?" (hasta hoy)":""} · mín ${fx2(U.min)} · máx ${fx2(U.max)}</div><div class="d">Último: ${fx2(U.last.valor)} (${fd(U.last.fecha)})</div>`:`<div class="d">${sinDato}</div>`;
-  const brlBox=!c||c.st==="loading"?cargando:c.st==="err"?`<div class="d status err">No disponible</div>`:B?`<div class="v">${fx2(B.avg)}</div><div class="d">Pesos por cada real · ${B.n} días hábiles</div><div class="d">Último: ${fx2(B.last.valor)} (${fd(B.last.fecha)})</div>`:`<div class="d">${sinDato}</div>`;
-  const brecha=bl&&U?n(bl.venta)/U.last.valor-1:null;
-  const blueAvgBox=!c||c.st==="loading"?cargando:c.st==="err"?`<div class="d status err">No disponible</div>`:BL?`<div class="v">${fx2(BL.avg)}</div><div class="d">Venta · ${BL.n} días${c.parcial?" (hasta hoy)":""} · mín ${fx2(BL.min)} · máx ${fx2(BL.max)}</div><div class="d">Brecha promedio con el oficial: <b>${U?pct(BL.avg/U.avg-1):"—"}</b>${c.blueParcial?" · <span title=\"Solo los días en que se abrió la página Cambio\">parcial</span>":""}</div>`:`<div class="d">Sin datos del blue para este período.</div>`;
-  const blueBox=FXM.blueSt==="loading"||FXM.blueSt==="idle"?cargando:FXM.blueSt==="err"?`<div class="d status err">No se pudo consultar (${esc(FXM.blueErr)})</div>`:`<div class="v">${fx2(n(bl.venta))}</div><div class="d">Venta · compra ${fx2(n(bl.compra))}</div><div class="d">Brecha con el oficial: <b>${brecha===null?"—":pct(brecha)}</b></div>`;
+  const loading=!c||c.st==="loading";
+  const B=c?.blue||{},R=c?.brl||{};
+  const BL=loading||B.error?null:st(enMes((B.serie||[]).map(x=>({fecha:x.fecha,valor:n(x.venta??x.valor)})).filter(x=>x.valor>0)));
+  const RL=loading||R.error?null:st(enMes((R.serie||[]).map(x=>({fecha:x.fecha,valor:n(x.valor)})).filter(x=>x.valor>0)));
+  const err=t=>`<div class="d status err">${esc(t)}</div>`;
+  const futuro=`${y}-${String(m).padStart(2,"0")}`>todayISO().slice(0,7);
+  const blueAvgBox=loading?cargando:B.error?err(B.error):BL?`<div class="v">${fx2(BL.avg)}</div><div class="d">Venta · ${BL.n} días con cotización · mín ${fx2(BL.min)} · máx ${fx2(BL.max)}</div><div class="d">Último del mes: ${fx2(BL.last.valor)} (${fd(BL.last.fecha)})</div>`:`<div class="d">${futuro?"El mes todavía no empezó.":"La página no tiene cotizaciones de este mes."}</div>`;
+  const hoy=B.ultimo;
+  const blueHoyBox=loading?cargando:B.error?err(B.error):hoy&&n(hoy.valor)?`<div class="v">${fx2(n(hoy.valor))}</div><div class="d">Última actualización de la página: ${fd(hoy.fecha)}</div>${hoy.compra?`<div class="d">Compra ${fx2(n(hoy.compra))} · venta ${fx2(n(hoy.venta||hoy.valor))}</div>`:""}`:`<div class="d">La página no informó el valor del día.</div>`;
+  const rango=R.rango?` La página muestra del ${fd(R.rango.desde)} al ${fd(R.rango.hasta)}.`:"";
+  const pesosReal=BL&&RL?BL.avg/RL.avg:null;
+  const realBox=loading?cargando:R.error?err(R.error):RL?`<div class="v">R$ ${nf2.format(RL.avg)} <small>por dólar</small></div><div class="d">USD/BRL · ${RL.n} días · mín ${nf2.format(RL.min)} · máx ${nf2.format(RL.max)}</div><div class="d">Último: ${nf2.format(RL.last.valor)} (${fd(RL.last.fecha)})</div><div class="d">Pesos por real (blue ÷ USD/BRL): <b>${pesosReal?fx2(pesosReal):"—"}</b></div>`:`<div class="d">${futuro?"El mes todavía no empezó.":"Investing no muestra días de este mes."+esc(rango)}</div>`;
+  const tcU=E.tcUsd(S,m),tcB=E.tcBrl(S,m);
   const dif=(a,b)=>a&&b?varTag(a/b-1,true):"—";
-  box.innerHTML=`<div class="split"><div><h3>Tipo de cambio · ${MESES[m-1]} ${y}</h3><p class="sub" style="margin:2px 0 0">Valores en pesos argentinos. Dólar y real: <b>Banco Central (BCRA)</b>, cotización de referencia publicada para cada día hábil. Dólar blue: no tiene fuente oficial (es un mercado informal); el del día se toma de dolarapi.com al abrir la página y el promedio del mes, del histórico diario de ArgentinaDatos.</p></div>
+  box.innerHTML=`<div class="split"><div><h3>Tipo de cambio · ${MESES[m-1]} ${y}</h3><p class="sub" style="margin:2px 0 0">Dólar blue: <b>cotizacion-dolar.com.ar</b> (histórico ${y}). Real: <b>Investing</b> (USD/BRL, cuántos reales vale un dólar). Los pesos por real se calculan con el blue.</p></div>
     <button class="btn ghost sm" id="fxReload">↻ Actualizar</button></div>
-  <div class="grid g5" style="margin-top:12px">
-    <div class="kpi bc"><div class="l"><span>Dólar oficial · promedio del mes</span><span class="pill">BCRA</span></div>${usdBox}</div>
-    <div class="kpi"><div class="l"><span>Dólar blue · promedio del mes</span><span class="pill">informal</span></div>${blueAvgBox}</div>
-    <div class="kpi"><div class="l"><span>Dólar blue · hoy ${fd(todayISO()).slice(0,5)}</span><span class="pill">informal</span></div>${blueBox}</div>
-    <div class="kpi ar"><div class="l"><span>Real · promedio del mes</span><span class="pill">BCRA</span></div>${brlBox}</div>
+  <div class="grid g4" style="margin-top:12px">
+    <div class="kpi"><div class="l"><span>Dólar blue · promedio de ${MES3[m-1]}</span><span class="pill">mensual</span></div>${blueAvgBox}</div>
+    <div class="kpi bc"><div class="l"><span>Dólar blue · hoy</span><span class="pill bc">del día</span></div>${blueHoyBox}</div>
+    <div class="kpi ar"><div class="l"><span>Real · promedio de ${MES3[m-1]}</span><span class="pill ar">USD/BRL</span></div>${realBox}</div>
     <div class="kpi dark"><div class="l"><span>TC que usa el cierre de ${MES3[m-1]}</span></div><div class="v" style="font-size:19px">US$ ${tcU?nf2.format(tcU):"—"} · R$ ${tcB?nf2.format(tcB):"—"}</div>
-      <div class="d">vs promedio BCRA: dólar ${dif(tcU,U?.avg)} · real ${dif(tcB,B?.avg)}</div>
-      ${U||B?`<button class="btn sm" id="fxUse" style="margin-top:8px;background:#fff;color:var(--ink)">Usar promedios BCRA en el cierre</button>`:""}</div>
+      <div class="d">vs promedio blue: ${dif(tcU,BL?.avg)} · real: ${dif(tcB,pesosReal)}</div>
+      ${BL?`<button class="btn sm" id="fxUse" style="margin-top:8px;background:#fff;color:var(--ink)">Usar estos promedios en el cierre</button>`:""}</div>
   </div>
-  ${U||B?`<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12.5px">Ver cotizaciones diarias (dólar y real: ${c.via} · blue: ${c.blueVia})</summary>
-    <div class="tbl-wrap" style="margin-top:8px;max-height:260px"><table class="tbl"><thead><tr><th>Fecha</th><th class="n">Dólar (A 3500)</th><th class="n">Dólar blue (venta)</th><th class="n">Real</th></tr></thead><tbody>
-    ${[...new Set([...c.usd,...c.brl,...c.blue].map(x=>x.fecha))].sort().reverse().map(f=>`<tr><td>${fd(f)}</td><td class="n">${fx2(c.usd.find(x=>x.fecha===f)?.valor)}</td><td class="n">${fx2(c.blue.find(x=>x.fecha===f)?.valor)}</td><td class="n">${fx2(c.brl.find(x=>x.fecha===f)?.valor)}</td></tr>`).join("")}
+  ${BL||RL?`<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12.5px">Ver cotizaciones diarias del mes</summary>
+    <div class="tbl-wrap" style="margin-top:8px;max-height:260px"><table class="tbl"><thead><tr><th>Fecha</th><th class="n">Blue compra</th><th class="n">Blue venta</th><th class="n">USD/BRL</th></tr></thead><tbody>
+    ${(()=>{const bs=enMes(B.serie),rs=enMes(R.serie);return [...new Set([...bs,...rs].map(x=>x.fecha))].sort().reverse().map(f=>{const b=bs.find(x=>x.fecha===f),r=rs.find(x=>x.fecha===f);return `<tr><td>${fd(f)}</td><td class="n">${b&&b.compra?fx2(n(b.compra)):"—"}</td><td class="n">${b?fx2(n(b.venta??b.valor)):"—"}</td><td class="n">${r?nf2.format(n(r.valor)):"—"}</td></tr>`;}).join("");})()}
     </tbody></table></div></details>`:""}`;
-  $("fxReload").onclick=()=>{delete FXM.cache[key];FXM.blueSt="idle";renderFxInicio();};
+  $("fxReload").onclick=()=>{delete FXM.cache[key];renderFxInicio();};
   if($("fxUse"))$("fxUse").onclick=()=>{
-    if(!confirm(`¿Usar los promedios del BCRA como TC del cierre de ${MESES[m-1]}?\n\nDólar: ${U?fx2(U.avg):"(sin cambio)"}\nReal: ${B?fx2(B.avg):"(sin cambio)"}\n\nCambia todas las conversiones de ese mes (Diario, Gastos, Saldos y Pendientes).`))return;
-    S.tc[m-1]=S.tc[m-1]||{};if(U)S.tc[m-1].usd=Math.round(U.avg*100)/100;if(B)S.tc[m-1].brl=Math.round(B.avg*100)/100;touch();render();};
+    if(!confirm(`¿Usar los promedios del mes como TC del cierre de ${MESES[m-1]}?\n\nDólar (blue venta): ${fx2(BL.avg)}\nReal (pesos por real): ${pesosReal?fx2(pesosReal):"(sin cambio: falta USD/BRL)"}\n\nCambia todas las conversiones de ese mes.`))return;
+    S.tc[m-1]=S.tc[m-1]||{};S.tc[m-1].usd=Math.round(BL.avg*100)/100;if(pesosReal)S.tc[m-1].brl=Math.round(pesosReal*100)/100;touch();render();};
 }
+const fx2=v=>v?"$ "+nf2.format(v):"—";
 function renderPN(){
   const m=MON(),y=YR(),days=new Date(y,m,0).getDate();
   const pnM=E.pasajerosMes(S,"PN Iguazú",y,m),bcM=E.pasajerosMes(S,"Icebar",y,m),fpM=E.pasajerosMes(S,"Fly Park",y,m);
@@ -737,7 +938,7 @@ const unitsOpt=()=>S.units.map(u=>u.unidad);
 const socOpt=()=>[SOC_BC,SOC_AR];
 const imputOpt=()=>[...new Set(S.plan.map(p=>p.imput))];
 const REG={
-  diario:{label:"Diario de ventas",icon:"🎟",desc:"Una fila por día y por unidad. Fotografía y Monki Bar dejan vacías las columnas de entradas.",feeds:"Inicio (ingresos, pasajeros, fotos) · Resultados (ingresos por unidad) · Estado (medios de cobro) · Pasajeros (meses sin cierre) · PN Iguazú (pax por día)",
+  diario:{label:"Diario de ventas",icon:"🎟",desc:"Una fila por día y por unidad. Fotografía y Monki Bar dejan vacías las columnas de entradas.",feeds:"Pasajeros (meses sin cierre) · Inicio (pasajeros, fotos, captación PN) · Punto de equilibrio · Ventas (control contra el libro de dinero)",
     soc:r=>E.diario(S,r).soc,mes:r=>E.diario(S,r),date:"fecha",
     fields:[{g:"Datos",k:"fecha",l:"Fecha",t:"date",req:1},{g:"Datos",k:"unidad",l:"Unidad",t:"select",o:unitsOpt,req:1,h:"La sociedad se completa sola según la unidad."},{g:"Datos",k:"detalle",l:"Detalle",t:"text",wide:1},
       ...[["may","Mayores"],["men","Menores"],["agMay","Agencia mayores"],["agMen","Agencia menores"],["te2040","Tarifa esp. 20-40"],["te41","Tarifa esp. +41"],["atMay","Atractivo mayores"],["atMen","Atractivo menores"],["voucher","Voucher"]].map(([k,l])=>({g:"Entradas (suman el total de tickets)",k,l,t:"num"})),
@@ -763,7 +964,7 @@ const REG={
     fields:[{k:"fecha",l:"Fecha de cierre",t:"date",req:1},{k:"soc",l:"Sociedad",t:"select",o:socOpt,req:1},{k:"cuenta",l:"Cuenta / caja",t:"select",o:f=>S.cuentas.filter(c=>c.soc===f.soc).map(c=>c.cuenta),dep:"soc",req:1},{k:"saldo",l:"Saldo (en la moneda de la cuenta)",t:"num",req:1}],
     calc:r=>{const c=E.saldo(S,r);return [["Moneda",c.moneda],["Saldo en USD",usd(c.usd)],["Mes",MESES[c.mes-1]||"—"]];},
     cols:[{l:"Fecha",v:r=>fd(r.fecha)},{l:"Sociedad",v:r=>pillSoc(r.soc)},{l:"Cuenta / caja",v:r=>ctaName(r.cuenta)},{l:"Moneda",c:1,v:r=>E.saldo(S,r).moneda},{l:"Saldo",n:1,v:r=>cur(r.saldo,E.saldo(S,r).moneda)},{l:"Saldo en USD",c:1,n:1,v:r=>usd(E.saldo(S,r).usd)}]},
-  pendientes:{label:"Cuentas a pagar y cobrar",icon:"⏳",desc:"Al cancelar, cambiá el Estado a «Cancelado» (no borres la fila).",feeds:"Inicio (cuentas a cobrar y pagar)",
+  pendientes:{label:"Cuentas a pagar y cobrar",icon:"⏳",desc:"Proveedores, impuestos, sueldos y todo lo que no sale solo del libro. Al cancelar, cambiá el Estado a «Cancelado» (no borres la fila).",feeds:"Inicio y Cuentas a cobrar y pagar (junto con agencias y socios, que salen del libro)",
     soc:r=>r.soc,mes:r=>({mes:E.pendiente(S,r).mes,anio:(parseD(r.vto)||{y:YR()}).y}),date:"vto",
     fields:[{k:"tipo",l:"Tipo",t:"select",o:()=>["A pagar","A cobrar"],req:1},{k:"soc",l:"Sociedad",t:"select",o:socOpt,req:1},{k:"vto",l:"Fecha de vencimiento",t:"date"},{k:"contraparte",l:"Contraparte",t:"text",req:1},{k:"detalle",l:"Detalle",t:"text",wide:1},
       {k:"cat",l:"Categoría",t:"select",o:()=>["Proveedores","Impuestos","Servicios","Sueldos","Agencias","Entre sociedades / socios"]},{k:"moneda",l:"Moneda",t:"select",o:()=>["$","USD","R$"],req:1},{k:"monto",l:"Monto",t:"num",req:1},{k:"estado",l:"Estado",t:"select",o:()=>["Pendiente","Cancelado"],req:1},{k:"fcanc",l:"Fecha de cancelación",t:"date"}],
@@ -794,52 +995,46 @@ const REG={
     cols:[{l:"Fecha",v:r=>fd(r.fecha)},{l:"Oficial C",n:1,v:r=>nf2.format(n(r.oficialC))},{l:"Oficial V",n:1,v:r=>nf2.format(n(r.oficialV))},{l:"Blue C",n:1,v:r=>nf2.format(n(r.blueC))},{l:"Blue V",n:1,v:r=>nf2.format(n(r.blueV))},{l:"Real C",n:1,v:r=>nf2.format(n(r.brlC))},{l:"Real V",n:1,v:r=>nf2.format(n(r.brlV))},{l:"Brecha",c:1,n:1,v:r=>REG.cotizaciones.calc(r)[0][1]},{l:"Fuente",v:r=>`<span class="muted">${esc(r.fuente||"")}</span>`}]}
 };
 function calcBA(r){const neto=n(r.neto),iva=neto*n(r.alic??0)/100,total=neto+iva;const d=parseD(r.fecha)||{m:12};const k=r.moneda==="USD"?E.tcUsd(S,d.m):r.moneda==="R$"?E.tcBrl(S,d.m):1;return {iva,total,ars:total*k,ivaArs:iva*k,netoArs:neto*k};}
-let RG={t:"diario",q:"",mes:"all",soc:"all",page:0};
-function openReg(t){RG={...RG,t,page:0};go("registros");}
-RENDER.registros=function(){
-  const cfg=REG[RG.t];
-  const chips=Object.entries(REG).map(([k,c])=>`<button type="button" class="chip ${k===RG.t?"on":""}" data-t="${k}"><b>${c.icon} ${c.label}</b><span>${num(S[k].length)} registros</span></button>`).join("");
-  $("pg-registros").innerHTML=`
-  <div class="page-head"><div><h2>Registros</h2><p>Base de datos del sistema: cada tabla equivale a una solapa de carga del Excel. Las columnas grises (ƒ) se calculan solas; las blancas se cargan.</p></div>
-    <div class="toolbar">${isAdmin()?'<button class="btn ghost" id="btnImp">⬆ Importar Excel</button>':""}<button class="btn ghost" id="btnExp">⬇ Exportar Excel</button></div></div>
-  <div class="chips">${chips}</div>
-  <div class="card" style="margin-top:14px">
-    <div class="split"><div><h3>${cfg.icon} ${cfg.label}</h3><p class="sub" style="margin:2px 0 0">${esc(cfg.desc)}</p></div><button class="btn" id="btnNew">＋ Nuevo registro</button></div>
+/* Tarjeta de registros reutilizable: se dibuja dentro de la página que corresponde */
+const RGS={};
+const REG_PAGE={diario:"ventas",pendientes:"cobrar",pasajeros:"pasajeros"};
+function openReg(t){go(REG_PAGE[t]||"inicio");}
+function regCard(host,t){
+  const cfg=REG[t],st=RGS[t]=RGS[t]||{q:"",mes:"all",soc:"all",page:0};
+  const socF=t!=="pnDiario"&&t!=="cotizaciones";
+  $(host).innerHTML=`<div class="card"><div class="split"><div><h3>${cfg.icon} ${cfg.label}</h3><p class="sub" style="margin:2px 0 0">${esc(cfg.desc)}</p></div><button class="btn" id="rgNew-${t}">＋ Nuevo registro</button></div>
     <p class="note" style="margin:12px 0"><b>Alimenta:</b> ${esc(cfg.feeds)}</p>
     <div class="toolbar" style="margin-bottom:10px">
-      <input class="in" id="rgQ" placeholder="Buscar…" value="${esc(RG.q)}" style="max-width:280px">
-      ${cfg.date?`<select class="in" id="rgMes" style="max-width:170px"><option value="all">Todos los meses</option>${MESES.map((mm,i)=>`<option value="${i+1}" ${String(RG.mes)===String(i+1)?"selected":""}>${mm}</option>`).join("")}</select>`:""}
-      ${RG.t!=="pnDiario"&&RG.t!=="cotizaciones"?`<select class="in" id="rgSoc" style="max-width:170px"><option value="all">Todas las sociedades</option><option ${RG.soc===SOC_BC?"selected":""}>${SOC_BC}</option><option ${RG.soc===SOC_AR?"selected":""}>${SOC_AR}</option></select>`:""}
-      <span class="status" id="rgInfo"></span>
+      <input class="in" id="rgQ-${t}" placeholder="Buscar…" value="${esc(st.q)}" style="max-width:280px">
+      ${cfg.date?`<select class="in" id="rgMes-${t}" style="max-width:170px"><option value="all">Todos los meses</option>${MESES.map((mm,i)=>`<option value="${i+1}" ${String(st.mes)===String(i+1)?"selected":""}>${mm}</option>`).join("")}</select>`:""}
+      ${socF?`<select class="in" id="rgSoc-${t}" style="max-width:170px"><option value="all">Todas las sociedades</option><option ${st.soc===SOC_BC?"selected":""}>${SOC_BC}</option><option ${st.soc===SOC_AR?"selected":""}>${SOC_AR}</option></select>`:""}
+      <span class="status" id="rgInfo-${t}"></span>
       <span style="flex:1"></span><span class="legend-dot" style="background:var(--calc);border:1px solid #cfd8e3"></span><span class="muted" style="font-size:12px">ƒ = fórmula automática</span>
     </div>
-    <div class="tbl-wrap tall" id="rgTable"></div>
-    <div class="toolbar" style="margin-top:10px;justify-content:center" id="rgPager"></div>
-  </div>`;
-  $("pg-registros").querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{RG={t:b.dataset.t,q:"",mes:"all",soc:"all",page:0};render();});
-  $("btnNew").onclick=()=>openForm(RG.t,null);
-  if($("btnImp"))$("btnImp").onclick=()=>$("fileXlsx").click();$("btnExp").onclick=exportExcel;
-  $("rgQ").oninput=e=>{RG.q=e.target.value;RG.page=0;drawRegTable();};
-  if($("rgMes"))$("rgMes").onchange=e=>{RG.mes=e.target.value;RG.page=0;drawRegTable();};
-  if($("rgSoc"))$("rgSoc").onchange=e=>{RG.soc=e.target.value;RG.page=0;drawRegTable();};
-  drawRegTable();
-};
-function drawRegTable(){
-  const cfg=REG[RG.t],q=RG.q.trim().toLowerCase(),PS=60;
-  let rows=S[RG.t].filter(r=>{
-    if(RG.soc!=="all"&&cfg.soc(r)!==RG.soc)return false;
-    if(RG.mes!=="all"&&cfg.date){const c=cfg.mes(r);if(c.mes!==Number(RG.mes))return false;}
+    <div class="tbl-wrap tall" id="rgTable-${t}"></div>
+    <div class="toolbar" style="margin-top:10px;justify-content:center" id="rgPager-${t}"></div></div>`;
+  $("rgNew-"+t).onclick=()=>openForm(t,null);
+  $("rgQ-"+t).oninput=e=>{st.q=e.target.value;st.page=0;drawRegTable(t);};
+  if($("rgMes-"+t))$("rgMes-"+t).onchange=e=>{st.mes=e.target.value;st.page=0;drawRegTable(t);};
+  if($("rgSoc-"+t))$("rgSoc-"+t).onchange=e=>{st.soc=e.target.value;st.page=0;drawRegTable(t);};
+  drawRegTable(t);
+}
+function drawRegTable(t){
+  const cfg=REG[t],st=RGS[t],q=st.q.trim().toLowerCase(),PS=60;
+  let rows=S[t].filter(r=>{
+    if(st.soc!=="all"&&cfg.soc(r)!==st.soc)return false;
+    if(st.mes!=="all"&&cfg.date){const c=cfg.mes(r);if(c.mes!==Number(st.mes))return false;}
     if(q&&!Object.values(r).some(v=>String(v??"").toLowerCase().includes(q)))return false;return true;});
   rows.sort((a,b)=>cfg.date?String(b[cfg.date]||"").localeCompare(String(a[cfg.date]||"")):(String(a.unidad).localeCompare(String(b.unidad))||n(b.anio)-n(a.anio)));
-  const pages=Math.max(1,Math.ceil(rows.length/PS));RG.page=Math.min(RG.page,pages-1);
-  const shown=rows.slice(RG.page*PS,RG.page*PS+PS);
-  $("rgInfo").textContent=`${num(rows.length)} de ${num(S[RG.t].length)} registros`;
-  $("rgTable").innerHTML=`<table class="tbl"><thead><tr>${cfg.cols.map(c=>`<th class="${c.n?"n ":""}${c.c?"calc":""}">${esc(c.l)}</th>`).join("")}<th></th></tr></thead><tbody>${
+  const pages=Math.max(1,Math.ceil(rows.length/PS));st.page=Math.min(st.page,pages-1);
+  const shown=rows.slice(st.page*PS,st.page*PS+PS);
+  $("rgInfo-"+t).textContent=`${num(rows.length)} de ${num(S[t].length)} registros`;
+  $("rgTable-"+t).innerHTML=`<table class="tbl"><thead><tr>${cfg.cols.map(c=>`<th class="${c.n?"n ":""}${c.c?"calc":""}">${esc(c.l)}</th>`).join("")}<th></th></tr></thead><tbody>${
     shown.map(r=>`<tr class="row-${socCls(cfg.soc(r))}">${cfg.cols.map(c=>`<td class="${c.n?"n ":""}${c.c?"calc":""}">${c.v(r)}</td>`).join("")}<td style="white-space:nowrap"><button class="btn ghost sm" data-ed="${r.id}">Editar</button> <button class="btn danger sm" data-del="${r.id}" title="Eliminar">✕</button></td></tr>`).join("")||`<tr><td colspan="${cfg.cols.length+1}" class="empty">No hay registros con estos filtros.</td></tr>`}</tbody></table>`;
-  $("rgTable").querySelectorAll("[data-ed]").forEach(b=>b.onclick=()=>openForm(RG.t,S[RG.t].find(r=>r.id===b.dataset.ed)));
-  $("rgTable").querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(!confirm("¿Eliminar este registro? Los totales se recalculan."))return;S[RG.t]=S[RG.t].filter(r=>r.id!==b.dataset.del);touch();drawRegTable();});
-  $("rgPager").innerHTML=pages>1?`<button class="btn ghost sm" ${RG.page?"":"disabled"} id="pgPrev">‹ Anterior</button><span class="muted">Página ${RG.page+1} de ${pages}</span><button class="btn ghost sm" ${RG.page<pages-1?"":"disabled"} id="pgNext">Siguiente ›</button>`:"";
-  if(pages>1){$("pgPrev").onclick=()=>{RG.page--;drawRegTable();};$("pgNext").onclick=()=>{RG.page++;drawRegTable();};}
+  $("rgTable-"+t).querySelectorAll("[data-ed]").forEach(b=>b.onclick=()=>openForm(t,S[t].find(r=>r.id===b.dataset.ed)));
+  $("rgTable-"+t).querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(!confirm("¿Eliminar este registro? Los totales se recalculan."))return;S[t]=S[t].filter(r=>r.id!==b.dataset.del);touch();render();});
+  $("rgPager-"+t).innerHTML=pages>1?`<button class="btn ghost sm" ${st.page?"":"disabled"} id="pgPrev-${t}">‹ Anterior</button><span class="muted">Página ${st.page+1} de ${pages}</span><button class="btn ghost sm" ${st.page<pages-1?"":"disabled"} id="pgNext-${t}">Siguiente ›</button>`:"";
+  if(pages>1){$("pgPrev-"+t).onclick=()=>{st.page--;drawRegTable(t);};$("pgNext-"+t).onclick=()=>{st.page++;drawRegTable(t);};}
 }
 /* Formulario de alta / edición */
 $("dlgBody").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input")){e.preventDefault();e.target.dispatchEvent(new Event("change"));}});
@@ -887,276 +1082,329 @@ $("dlgSave").onclick=()=>{
   touch();$("dlg").close();render();
 };
 
-/* =====================================================================
-   PÁGINA: CAMBIO
-   ===================================================================== */
-let FX={st:"idle",err:"",data:null};
-async function fetchFx(){
-  FX.st="loading";FX.err="";if(PAGE==="cambio")render();
-  try{
-    const get=u=>fetch(u,{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json();});
-    const [of,bl,br]=await Promise.all([get("https://dolarapi.com/v1/dolares/oficial"),get("https://dolarapi.com/v1/dolares/blue"),get("https://dolarapi.com/v1/cotizaciones/brl")]);
-    FX.data={of,bl,br};FX.st="ok";
-    const iso=todayISO();let r=S.cotizaciones.find(x=>x.fecha===iso);if(!r){r={id:uid(),fecha:iso};S.cotizaciones.push(r);}
-    Object.assign(r,{oficialC:of.compra,oficialV:of.venta,blueC:bl.compra,blueV:bl.venta,brlC:br.compra,brlV:br.venta,fuente:"dolarapi.com · "+new Date(of.fechaActualizacion||Date.now()).toLocaleString("es-AR")});touch();
-  }catch(e){FX.st="err";FX.err=e.message||String(e);}
-  if(PAGE==="cambio")render();
-}
-const lastQuote=()=>[...S.cotizaciones].sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)))[0]||null;
-let CONV={amt:100000,from:"ARS"};
-RENDER.cambio=function(){
-  if(FX.st==="idle")setTimeout(fetchFx,0);
-  const q=lastQuote()||{};const m=MON();
-  const avgReg=(mm,k)=>{const l=S.cotizaciones.filter(r=>{const d=parseD(r.fecha);return d&&d.y===YR()&&d.m===mm&&n(r[k]);});return l.length?l.reduce((a,r)=>a+n(r[k]),0)/l.length:0;};
-  const box=(title,cls,c,v,extra,keyC,keyV)=>`<div class="card ${cls}"><div class="split"><h3>${title}</h3><span class="tag ${cls||"gray"}">${q.fecha?fd(q.fecha):"sin dato"}</span></div>
-    <div class="fx-row" style="margin:10px 0 6px"><div><div class="muted" style="font-size:12px">Compra</div><div class="fx">${c?"$ "+nf2.format(c):"—"}</div></div><div><div class="muted" style="font-size:12px">Venta</div><div class="fx">${v?"$ "+nf2.format(v):"—"}</div></div></div>
-    ${extra||""}
-    <details style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:12.5px">Cargar a mano</summary><div class="grid g2" style="gap:8px;margin-top:8px">
-      <input class="in num" type="number" step="any" placeholder="Compra" data-fx="${keyC}" value="${q[keyC]??""}"><input class="in num" type="number" step="any" placeholder="Venta" data-fx="${keyV}" value="${q[keyV]??""}"></div></details></div>`;
-  const brecha=n(q.oficialV)?n(q.blueV)/n(q.oficialV)-1:null;
-  const tcM=E.tcUsd(S,m);
-  $("pg-cambio").innerHTML=`
-  <div class="page-head"><div><h2>Cambio</h2><p>Cotizaciones del día y el <b>TC promedio de cada mes</b>, que es el que usa todo el sistema para pasar dólares y reales a pesos (Diario, Gastos, Saldos y Pendientes).</p></div>
-    <div class="toolbar"><span class="status ${FX.st==="err"?"err":FX.st==="ok"?"ok":""}">${FX.st==="loading"?"Consultando cotizaciones…":FX.st==="ok"?"Actualizado desde dolarapi.com":FX.st==="err"?"No se pudo consultar en línea ("+esc(FX.err)+"). Podés cargarlas a mano.":""}</span><button class="btn" id="fxRef">↻ Actualizar cotizaciones</button></div></div>
-  <div class="grid g4">
-    <div class="card mix"><div class="split"><h3>Dólar promedio del mes</h3><span class="tag gray">${MESES[m-1]}</span></div>
-      <div class="fx-row" style="margin:10px 0 6px"><div><div class="muted" style="font-size:12px">TC USD del cierre</div><div class="fx">${tcM?"$ "+nf2.format(tcM):"—"}</div></div><div><div class="muted" style="font-size:12px">TC R$</div><div class="fx">${E.tcBrl(S,m)?"$ "+nf2.format(E.tcBrl(S,m)):"—"}</div></div></div>
-      <div class="muted" style="font-size:12.5px">Promedio oficial registrado en el mes: <b>${avgReg(m,"oficialV")?"$ "+nf2.format(avgReg(m,"oficialV")):"sin registros"}</b></div></div>
-    ${box("Dólar del día (oficial)","bc",n(q.oficialC),n(q.oficialV),`<div class="muted" style="font-size:12.5px">vs TC promedio del mes: ${tcM&&n(q.oficialV)?varTag(n(q.oficialV)/tcM-1,true):"—"}</div>`,"oficialC","oficialV")}
-    ${box("Dólar blue","",n(q.blueC),n(q.blueV),`<div class="muted" style="font-size:12.5px">Brecha con el oficial: <b>${brecha===null?"—":pct(brecha)}</b></div>`,"blueC","blueV")}
-    ${box("Reales (BRL)","ar",n(q.brlC),n(q.brlV),`<div class="muted" style="font-size:12.5px">Pesos por cada real</div>`,"brlC","brlV")}
-  </div>
-  <div class="grid g3" style="margin-top:16px">
-    <div class="card"><h3>Pesos · conversor</h3><p class="sub">Escribí un importe y elegí su moneda: se convierte a todas las demás.</p>
-      <div class="grid g2" style="gap:8px"><input class="in num" id="cvAmt" type="number" step="any" value="${CONV.amt}"><select class="in" id="cvFrom">${[["ARS","Pesos ($)"],["USD","Dólar oficial"],["BLUE","Dólar blue"],["TCM","Dólar TC promedio del mes"],["BRL","Reales"]].map(([k,l])=>`<option value="${k}" ${CONV.from===k?"selected":""}>${l}</option>`).join("")}</select></div>
-      <div class="list" id="cvOut" style="margin-top:10px"></div></div>
-    <div class="card span2"><h3>Evolución de cotizaciones registradas</h3><p class="sub">Cada vez que se actualiza (o se carga a mano) queda guardada la cotización del día en Registros → Cotizaciones.</p><div class="chart-box sm"><canvas id="chFx"></canvas></div></div>
-  </div>
-  <div class="card mix" style="margin-top:16px"><div class="split"><div><h3>Dólar promedio por mes · ${YR()}</h3><p class="sub" style="margin:2px 0 0">Editá el TC del cierre de cada mes. Si registraste cotizaciones diarias, podés usar su promedio con un clic.</p></div></div>
-    <div class="grid g3" style="margin-top:10px"><div class="span2"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Mes</th><th class="n">TC USD (cierre)</th><th class="n">TC R$ (cierre)</th><th class="n calc">Oficial venta prom. registrado</th><th class="n calc">Blue venta prom.</th><th class="n calc">Real venta prom.</th><th></th></tr></thead><tbody>
-    ${MESES.map((mm,i)=>{const o=avgReg(i+1,"oficialV"),b=avgReg(i+1,"blueV"),r=avgReg(i+1,"brlV");return `<tr class="${i+1===m?"res":""}"><td>${mm}</td><td class="n"><input class="cell" type="number" step="any" data-tc="${i}|usd" value="${S.tc[i]?.usd??""}"></td><td class="n"><input class="cell" type="number" step="any" data-tc="${i}|brl" value="${S.tc[i]?.brl??""}"></td>
-      <td class="n calc">${o?nf2.format(o):"—"}</td><td class="n calc">${b?nf2.format(b):"—"}</td><td class="n calc">${r?nf2.format(r):"—"}</td><td>${o||r?`<button class="btn ghost sm" data-use="${i}">Usar promedios</button>`:""}</td></tr>`;}).join("")}
-    </tbody></table></div></div><div><div class="chart-box lg"><canvas id="chTc"></canvas></div></div></div></div>`;
-  $("fxRef").onclick=fetchFx;
-  $("pg-cambio").querySelectorAll("[data-fx]").forEach(inp=>inp.onchange=()=>{const iso=todayISO();let r=S.cotizaciones.find(x=>x.fecha===iso);if(!r){r={id:uid(),fecha:iso,fuente:"Carga manual"};S.cotizaciones.push(r);}r[inp.dataset.fx]=inp.value===""?null:n(inp.value);r.fuente="Carga manual";touch();render();});
-  $("pg-cambio").querySelectorAll("[data-tc]").forEach(inp=>inp.onchange=()=>{const [i,k]=inp.dataset.tc.split("|");S.tc[+i]=S.tc[+i]||{};S.tc[+i][k]=inp.value===""?null:n(inp.value);touch();render();});
-  $("pg-cambio").querySelectorAll("[data-use]").forEach(b=>b.onclick=()=>{const i=+b.dataset.use;const o=avgReg(i+1,"oficialV"),r=avgReg(i+1,"brlV");if(!confirm(`¿Usar el promedio registrado como TC de ${MESES[i]}? Cambia todas las conversiones de ese mes.`))return;if(o)S.tc[i].usd=Math.round(o*100)/100;if(r)S.tc[i].brl=Math.round(r*100)/100;touch();render();});
-  const conv=()=>{CONV.amt=n($("cvAmt").value);CONV.from=$("cvFrom").value;
-    const rate={ARS:1,USD:n(q.oficialV),BLUE:n(q.blueV),TCM:tcM,BRL:n(q.brlV)};const ars=CONV.amt*(rate[CONV.from]||0);
-    const out=[["Pesos",ars?money(ars):"—"],["Dólar oficial",rate.USD?usd(ars/rate.USD):"—"],["Dólar blue",rate.BLUE?usd(ars/rate.BLUE):"—"],["Dólar TC promedio del mes",rate.TCM?usd(ars/rate.TCM):"—"],["Reales",rate.BRL?cur(ars/rate.BRL,"R$"):"—"]];
-    $("cvOut").innerHTML=out.map(([k,v])=>`<div class="it"><span class="k">${k}</span><span class="v">${v}</span></div>`).join("");};
-  $("cvAmt").oninput=conv;$("cvFrom").onchange=conv;conv();
-  const hist=[...S.cotizaciones].sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).slice(-90);
-  if(hist.length)chart("chFx",{type:"line",data:{labels:hist.map(r=>fd(r.fecha).slice(0,5)),datasets:[{label:"Oficial venta",data:hist.map(r=>n(r.oficialV)||null),borderColor:BCP[2],backgroundColor:BCP[2],tension:.3},{label:"Blue venta",data:hist.map(r=>n(r.blueV)||null),borderColor:"#64748b",backgroundColor:"#64748b",tension:.3}]},options:{scales:{y:{grid:{color:"#eef1f6"}}}}});
-  else $("chFx").parentElement.innerHTML='<div class="empty">Todavía no hay cotizaciones diarias registradas. Tocá «Actualizar cotizaciones».</div>';
-  chart("chTc",{type:"line",data:{labels:MES3,datasets:[{label:"TC USD promedio",data:S.tc.map(t=>n(t?.usd)||null),borderColor:BCP[1],backgroundColor:BCP[1],tension:.3,yAxisID:"y"},{label:"TC R$",data:S.tc.map(t=>n(t?.brl)||null),borderColor:ARP[2],backgroundColor:ARP[2],tension:.3,yAxisID:"y1"}]},
-    options:{scales:{y:{position:"left",grid:{color:"#eef1f6"}},y1:{position:"right",grid:{display:false}}}}});
-};
+/* ---------- Ayudas comunes de las páginas del libro ---------- */
+const segPer=(per,attr,m)=>`<div class="seg"><button class="${per==="mes"?"on":""}" data-${attr}="mes">Mes: ${MESES[m-1]}</button><button class="${per==="anio"?"on":""}" data-${attr}="anio">Acumulado del año</button></div>`;
+const sinLibro=()=>L.hay(S)?"":`<div class="note warn" style="margin-bottom:14px">Todavía no se cargó ningún Excel del libro de dinero. Cargalo en <a href="#libro">Libro de Dinero</a> y esta página se completa sola.</div>`;
+const movsP=(per,f)=>L.lb(S).movs.map(r=>[r,L.mov(S,r)]).filter(([r,c])=>inPeriod(c,per)&&(!f||f(r,c)));
+const ctrlPill=(c,a)=>c!=="OK"?`<span class="pill bad">${esc(c)}</span>`:a?`<span class="pill warn">${esc(a)}</span>`:'<span class="pill ok">OK</span>';
+const ctaLbl=c=>{const x=L.cta(S,c);return x?esc(x.nombre||c):`<span class="pill bad">${esc(c)}</span>`;};
+const perLabel=per=>per==="mes"?MESES[MON()-1]+" "+YR():"Enero a "+MESES[MON()-1]+" "+YR();
+const socTxt=s=>s==="Compartido"?'<span class="pill">Compartido</span>':pillSoc(s);
 
 /* =====================================================================
-   PÁGINA: ESTADO (representaciones gráficas de Registros)
+   PÁGINA: VENTAS (ingresos del libro de dinero + diario de ventas)
    ===================================================================== */
-let ST={per:"mes",cta:""};
-const CAJAS_EF=["Caja pesos","Caja reales","Caja dólares"];
-function ctaOpts(){
-  const g=(soc,pre)=>{const l=S.cuentas.filter(c=>c.soc===soc).map(c=>[pre+"|"+c.cuenta,(ALIAS[c.cuenta]?ALIAS[c.cuenta]+" · ":"")+c.cuenta]);
-    if(S.cuentas.filter(c=>c.soc===soc&&CAJAS_EF.includes(c.cuenta)).length>1)l.push([pre+"|CE*","Caja Efectivo (CE$ + CER$ + CEUSD)"]);return l;};
-  return [["Bajo Cero",g(SOC_BC,"BC")],["Arboris",g(SOC_AR,"AR")],["Caja Buenos Aires",[["BA|IVA compras","IVA compras"],["BA|IVA ventas","IVA ventas"],["BA|*","Posición de IVA (ventas − compras)"]]]];
-}
-RENDER.estado=function(){
-  const per=ST.per,m=MON(),y=YR();
-  const perLbl=per==="mes"?MESES[m-1]+" "+y:"Enero a "+MESES[m-1]+" "+y;
+let VT={per:"mes",q:""};
+RENDER.ventas=function(){
+  const per=VT.per,m=MON(),y=YR();
+  const ing=movsP(per,(r,c)=>r.tipo==="ingreso"&&c.res);
   const D=S.diario.map(r=>[r,E.diario(S,r)]).filter(([,c])=>inPeriod(c,per));
-  const G=S.gastos.map(r=>[r,E.gasto(S,r)]).filter(([,c])=>inPeriod(c,per));
-  const ingSoc=soc=>D.filter(([,c])=>c.soc===soc).reduce((a,[,c])=>a+c.ingresos,0);
-  const opBC=G.filter(([r])=>GRUPOS_GASTO[SOC_BC].includes(r.imput)).reduce((a,[,c])=>a+c.bc,0);
-  const opAR=G.filter(([r])=>GRUPOS_GASTO[SOC_AR].includes(r.imput)).reduce((a,[,c])=>a+c.ar,0);
-  const iB=ingSoc(SOC_BC),iA=ingSoc(SOC_AR);
-  // resumen por tipo de movimiento
-  const cats=[["Ingresos por ventas (Diario)",iB,iA,"in"]];
-  const imps=[...new Set(S.plan.map(p=>p.imput))];
-  imps.forEach(imp=>{const g=G.filter(([r])=>r.imput===imp);if(!g.length)return;
-    const op=!NO_GASTO.includes(imp);const b=g.reduce((a,[r,c])=>a+(op||imp==="Inversiones y mejoras"?c.bc:(r.paga===SOC_BC?c.ars:0)),0),a2=g.reduce((a,[r,c])=>a+(op||imp==="Inversiones y mejoras"?c.ar:(r.paga===SOC_AR?c.ars:0)),0);
-    cats.push([imp+(op?"":imp==="Inversiones y mejoras"?" (no es gasto)":" (no es gasto · pagos)"),b,a2,op?"g":"x"]);});
-  // medios de cobro
-  const medios=[["Efectivo $",c=>n(c[0].efe)],["Efectivo R$ (en $)",c=>c[1].efeR$],["Efectivo USD (en $)",c=>c[1].efeUsd$],["Tarjeta",c=>n(c[0].tarjeta)],["Página web",c=>n(c[0].pweb)]];
-  const medSoc=(f,soc)=>D.filter(([,c])=>c.soc===soc).reduce((a,x)=>a+f(x),0);
-  // egresos por cuenta (quién paga y desde qué cuenta)
-  const ctas=[...new Set(S.gastos.map(r=>r.cuenta||""))].sort((a,b)=>!a?1:!b?-1:a.localeCompare(b));
-  const egr=(cta,soc)=>G.filter(([r])=>(r.cuenta||"")===cta&&r.paga===soc).reduce((a,[,c])=>a+c.ars,0);
-  $("pg-estado").innerHTML=`
-  <div class="page-head"><div><h2>Estado</h2><p>Representación gráfica de todo lo cargado en Registros: resumen de movimientos, reparto por sociedad, medios de pago y análisis de cada cuenta.</p></div>
-    <div class="seg"><button class="${per==="mes"?"on":""}" data-per="mes">Mes: ${MESES[m-1]}</button><button class="${per==="anio"?"on":""}" data-per="anio">Acumulado del año</button></div></div>
+  const tB=ing.reduce((a,[,c])=>a+c.bc,0),tA=ing.reduce((a,[,c])=>a+c.ar,0),tD=D.reduce((a,[,c])=>a+c.ingresos,0);
+  const unidades=[...new Set([...L.lb(S).cfg.unidades.map(u=>u.unidad),...S.units.map(u=>u.unidad)])];
+  const porU=unidades.map(u=>({u,soc:L.socUnidad(S,u),lib:ing.filter(([r])=>r.unidad===u).reduce((a,[,c])=>a+c.ars,0),di:D.filter(([r])=>r.unidad===u).reduce((a,[,c])=>a+c.ingresos,0)})).filter(x=>x.lib||x.di);
+  const sinU=ing.filter(([r])=>!unidades.includes(r.unidad)).reduce((a,[,c])=>a+c.ars,0);
+  const tipos=[...new Set(ing.map(([r])=>r.imput+" · "+r.timp))].map(k=>{const l=ing.filter(([r])=>r.imput+" · "+r.timp===k);return {k,b:l.reduce((a,[,c])=>a+c.bc,0),a:l.reduce((a,[,c])=>a+c.ar,0),n:l.length};}).sort((x,z)=>(z.b+z.a)-(x.b+x.a));
+  const q=VT.q.trim().toLowerCase();
+  const lista=ing.filter(([r])=>!q||[r.concepto,r.unidad,r.timp,r.aux,r.cuenta,r.ref].some(v=>String(v??"").toLowerCase().includes(q))).sort((a,b)=>String(b[0].fecha).localeCompare(String(a[0].fecha)));
+  $("pg-ventas").innerHTML=`
+  <div class="page-head"><div><h2>Ventas</h2><p>Arriba, lo que entró de plata por ventas según el <b>libro de dinero</b> (eso es lo que usa Resultados). Abajo, el <b>diario de ventas</b> con tickets, fotos y cobranzas por día, que alimenta Pasajeros, captación y punto de equilibrio.</p></div>${segPer(per,"vper",m)}</div>
+  ${sinLibro()}
   <div class="grid g4">
-    <div class="kpi dark"><div class="l">Movimientos registrados · ${esc(perLbl)}</div><div class="v">${num(D.length+G.length)}</div><div class="d">${num(D.length)} ventas · ${num(G.length)} pagos</div></div>
-    <div class="kpi"><div class="l">Ingresos totales</div><div class="v">${money(iB+iA)}</div><div class="d"><span style="color:var(--bc-700)">BC ${money(iB)}</span> · <span style="color:var(--ar-700)">Arb ${money(iA)}</span></div></div>
-    <div class="kpi"><div class="l">Gastos operativos imputados</div><div class="v">${money(opBC+opAR)}</div><div class="d"><span style="color:var(--bc-700)">BC ${money(opBC)}</span> · <span style="color:var(--ar-700)">Arb ${money(opAR)}</span></div></div>
-    <div class="kpi"><div class="l">Resultado</div><div class="v ${iB+iA-opBC-opAR>=0?"up":"down"}">${money(iB+iA-opBC-opAR)}</div><div class="d">Margen ${iB+iA?pct((iB+iA-opBC-opAR)/(iB+iA)):"—"}</div></div>
+    <div class="kpi bc"><div class="l"><span>Ingresos por ventas</span>${pillSoc(SOC_BC)}</div><div class="v">${money(tB)}</div><div class="d">${esc(perLabel(per))}</div></div>
+    <div class="kpi ar"><div class="l"><span>Ingresos por ventas</span>${pillSoc(SOC_AR)}</div><div class="v">${money(tA)}</div><div class="d">${esc(perLabel(per))}</div></div>
+    <div class="kpi dark"><div class="l"><span>Total Element Park (libro)</span></div><div class="v">${money(tB+tA)}</div><div class="d">${num(ing.length)} movimientos de ingreso</div></div>
+    <div class="kpi"><div class="l"><span>Según el diario de ventas</span></div><div class="v">${money(tD)}</div><div class="d">Diferencia con el libro: <b>${money(tB+tA-tD)}</b></div></div>
   </div>
   <div class="grid g3" style="margin-top:16px">
-    <div class="card span2"><h3>1 · Resumen de todos los movimientos</h3><p class="sub">Ventas del Diario y pagos de Gastos agrupados por imputación. Los gastos se muestran según el reparto del plan de cuentas; los movimientos que no son gasto (entre sociedades, socios, otras cuentas del grupo) se muestran por quién pagó.</p>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Movimiento</th><th class="n" style="color:var(--bc-700)">Bajo Cero</th><th class="n" style="color:var(--ar-700)">Arboris</th><th class="n">Total</th><th style="width:160px">Reparto</th></tr></thead><tbody>
-      ${cats.map(([l,b,a,k])=>`<tr class="${k==="in"?"res":""}"><td>${k==="x"?`<span class="muted">${esc(l)}</span>`:esc(l)}</td><td class="n">${money(b)}</td><td class="n">${money(a)}</td><td class="n"><b>${money(b+a)}</b></td><td>${b+a?`<div class="bar"><i style="width:${b/(b+a)*100}%;background:var(--bc-500)"></i><i style="width:${a/(b+a)*100}%;background:var(--ar-500)"></i></div>`:""}</td></tr>`).join("")}
-      </tbody></table></div></div>
-    <div class="card"><h3>Ingresos y gastos por mes</h3><p class="sub">Todo el año, por sociedad.</p><div class="chart-box lg"><canvas id="chEvo"></canvas></div></div>
+    <div class="card mix"><h3>Por unidad de negocio</h3><p class="sub">Libro de dinero contra diario de ventas, en pesos.</p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Unidad</th><th class="n">Libro</th><th class="n">Diario</th><th class="n calc">Diferencia</th></tr></thead><tbody>
+      ${porU.map(x=>`<tr class="row-${socCls(x.soc)}"><td>${esc(x.u)}</td><td class="n">${money(x.lib)}</td><td class="n">${money(x.di)}</td><td class="n calc ${Math.abs(x.lib-x.di)>1?"down":""}">${money(x.lib-x.di)}</td></tr>`).join("")}
+      ${sinU?`<tr><td class="muted">Sin unidad</td><td class="n">${money(sinU)}</td><td class="n">—</td><td class="n calc">${money(sinU)}</td></tr>`:""}
+      ${porU.length||sinU?"":'<tr><td colspan="4" class="empty">Sin ventas en el período.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h3>Por tipo de ingreso</h3><p class="sub">Según la imputación del libro.</p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Imputación · tipo</th><th class="n">Mov.</th><th class="n" style="color:var(--bc-700)">BC</th><th class="n" style="color:var(--ar-700)">Arboris</th></tr></thead><tbody>
+      ${tipos.map(t=>`<tr><td>${esc(t.k)}</td><td class="n">${num(t.n)}</td><td class="n">${money(t.b)}</td><td class="n">${money(t.a)}</td></tr>`).join("")||'<tr><td colspan="4" class="empty">Sin ventas en el período.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h3>Ingresos por mes · ${y}</h3><p class="sub">Del libro, por sociedad.</p><div class="chart-box sm"><canvas id="chVt"></canvas></div></div>
   </div>
-  <div class="grid g3" style="margin-top:16px">
-    <div class="card"><h3>2 · Ingresos por sociedad</h3><p class="sub">${esc(perLbl)}</p><div class="chart-box sm"><canvas id="chPieI"></canvas></div></div>
-    <div class="card"><h3>Gastos por sociedad</h3><p class="sub">Gastos operativos imputados</p><div class="chart-box sm"><canvas id="chPieG"></canvas></div></div>
-    <div class="card"><h3>Gastos por imputación</h3><p class="sub">Barras por sociedad</p><div class="chart-box sm"><canvas id="chImp"></canvas></div></div>
-  </div>
-  <div class="grid g2" style="margin-top:16px">
-    <div class="card"><h3>3 · Ingresos por medio de cobro</h3><p class="sub">Unifica las cobranzas del Diario por tipo de pago (R$ y USD convertidos con el TC del mes).</p>
-      <div class="chart-box sm"><canvas id="chMed"></canvas></div>
-      <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Medio</th><th class="n">BC</th><th class="n">Arboris</th><th class="n">Total</th><th class="n">%</th></tr></thead><tbody>
-      ${medios.map(([l,f])=>{const b=medSoc(f,SOC_BC),a=medSoc(f,SOC_AR);return `<tr><td>${l}</td><td class="n">${money(b)}</td><td class="n">${money(a)}</td><td class="n"><b>${money(a+b)}</b></td><td class="n">${iA+iB?pct((a+b)/(iA+iB)):"—"}</td></tr>`;}).join("")}</tbody></table></div></div>
-    <div class="card"><h3>Egresos por cuenta / caja de pago</h3><p class="sub">Unifica los pagos de Gastos por la cuenta o caja desde donde salió el dinero (todo en $).</p>
-      <div class="chart-box sm"><canvas id="chCta"></canvas></div>
-      <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Cuenta / caja</th><th class="n">Pagó BC</th><th class="n">Pagó Arboris</th><th class="n">Total</th></tr></thead><tbody>
-      ${ctas.map(c=>{const b=egr(c,SOC_BC),a=egr(c,SOC_AR);if(!a&&!b)return "";return `<tr><td>${c?ctaName(c):'<span class="muted">Sin cuenta (cierre mensual cargado como total)</span>'}</td><td class="n">${money(b)}</td><td class="n">${money(a)}</td><td class="n"><b>${money(a+b)}</b></td></tr>`;}).join("")}</tbody></table></div></div>
-  </div>
-  <div class="card mix" style="margin-top:16px" id="ctaCard"></div>`;
-  $("pg-estado").querySelectorAll("[data-per]").forEach(b=>b.onclick=()=>{ST.per=b.dataset.per;render();});
+  <div class="card" style="margin-top:16px"><div class="split"><div><h3>Movimientos de ingreso del libro</h3><p class="sub" style="margin:2px 0 0">${esc(perLabel(per))} · ${num(lista.length)} movimientos. Se corrigen en el Excel del libro y se vuelve a subir.</p></div><input class="in" id="vtQ" placeholder="Buscar…" value="${esc(VT.q)}" style="max-width:260px"></div>
+    <div class="tbl-wrap tall" style="margin-top:10px"><table class="tbl"><thead><tr><th>Fecha</th><th>Cuenta</th><th>Unidad</th><th>Tipo</th><th>Concepto</th><th>Auxiliar</th><th class="n">Importe</th><th class="n calc">En $</th><th class="n calc">BC</th><th class="n calc">Arboris</th><th class="calc">Control</th></tr></thead><tbody>
+    ${lista.slice(0,400).map(([r,c])=>`<tr class="row-${socCls(c.socCta)}"><td>${fd(r.fecha)}</td><td>${ctaLbl(r.cuenta)}</td><td>${esc(r.unidad||"")}</td><td>${esc(r.timp)}</td><td>${esc(r.concepto||"")}</td><td>${esc(r.aux||"")}</td><td class="n">${cur(r.importe,MON_MAP[c.moneda])}</td><td class="n calc">${money(c.ars)}</td><td class="n calc">${money(c.bc)}</td><td class="n calc">${money(c.ar)}</td><td class="calc">${ctrlPill(c.control,c.aviso)}</td></tr>`).join("")||'<tr><td colspan="11" class="empty">Sin movimientos.</td></tr>'}
+    </tbody></table></div></div>
+  <div id="vtReg" style="margin-top:16px"></div>`;
+  $("pg-ventas").querySelectorAll("[data-vper]").forEach(b=>b.onclick=()=>{VT.per=b.dataset.vper;render();});
+  $("vtQ").onchange=e=>{VT.q=e.target.value;render();};
   const bc=RES(SOC_BC),ar=RES(SOC_AR);
-  chart("chEvo",{type:"bar",data:{labels:MES3,datasets:[{label:"Ingresos BC",data:bc.totIng,backgroundColor:BCP[2],stack:"i"},{label:"Ingresos Arboris",data:ar.totIng,backgroundColor:ARP[3],stack:"i"},{label:"Gastos BC",data:bc.totG,backgroundColor:BCP[5],stack:"g"},{label:"Gastos Arboris",data:ar.totG,backgroundColor:ARP[5],stack:"g"}]},options:{scales:{y:axisMoney,x:{grid:{display:false}}},plugins:{tooltip:ttMoney,legend:{position:"bottom",labels:{boxWidth:10}}}}});
-  const pie=(id,a,b)=>chart(id,{type:"doughnut",data:{labels:["Bajo Cero","Arboris"],datasets:[{data:[a,b],backgroundColor:[BCP[2],ARP[3]],borderWidth:2,borderColor:"#fff"}]},options:{cutout:"58%",plugins:{tooltip:{callbacks:{label:c=>`${c.label}: ${money(c.parsed)} (${pct(c.parsed/(a+b||1))})`}},legend:{position:"bottom"}}}});
-  pie("chPieI",iB,iA);pie("chPieG",opBC,opAR);
-  const gi=[...new Set([...GRUPOS_GASTO[SOC_BC],...GRUPOS_GASTO[SOC_AR],"Inversiones y mejoras"])];
-  chart("chImp",{type:"bar",data:{labels:gi,datasets:[{label:"BC",data:gi.map(g=>G.filter(([r])=>r.imput===g).reduce((a,[,c])=>a+c.bc,0)),backgroundColor:BCP[2]},{label:"Arboris",data:gi.map(g=>G.filter(([r])=>r.imput===g).reduce((a,[,c])=>a+c.ar,0)),backgroundColor:ARP[3]}]},options:{indexAxis:"y",scales:{x:axisMoney,y:{grid:{display:false}}},plugins:{tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${money(c.parsed.x)}`}}}}});
-  chart("chMed",{type:"bar",data:{labels:medios.map(x=>x[0]),datasets:[{label:"BC",data:medios.map(([,f])=>medSoc(f,SOC_BC)),backgroundColor:BCP[2],stack:"s"},{label:"Arboris",data:medios.map(([,f])=>medSoc(f,SOC_AR)),backgroundColor:ARP[3],stack:"s"}]},options:{scales:{y:axisMoney,x:{grid:{display:false}}},plugins:{tooltip:ttMoney}}});
-  const cl=ctas.filter(c=>egr(c,SOC_BC)||egr(c,SOC_AR));
-  chart("chCta",{type:"bar",data:{labels:cl.map(c=>c||"Sin cuenta"),datasets:[{label:"Pagó BC",data:cl.map(c=>egr(c,SOC_BC)),backgroundColor:BCP[2],stack:"s"},{label:"Pagó Arboris",data:cl.map(c=>egr(c,SOC_AR)),backgroundColor:ARP[3],stack:"s"}]},options:{scales:{y:axisMoney,x:{grid:{display:false}}},plugins:{tooltip:ttMoney}}});
-  renderCuenta();
+  chart("chVt",{type:"bar",data:{labels:MES3,datasets:[{label:"Bajo Cero",data:bc.totIng,backgroundColor:BCP[2]},{label:"Arboris",data:ar.totIng,backgroundColor:ARP[3]}]},options:{scales:{y:axisMoney,x:{grid:{display:false}}},plugins:{tooltip:ttMoney}}});
+  regCard("vtReg","diario");
 };
-function renderCuenta(){
-  const OPTS=ctaOpts();const flat=OPTS.flatMap(x=>x[1].map(o=>o[0]));if(!flat.includes(ST.cta))ST.cta=flat[0];
-  const [g,key]=ST.cta.split("|"),per=ST.per,m=MON(),y=YR();
-  const sel=`<select class="in" id="ctaSel" style="max-width:360px">${OPTS.filter(x=>x[1].length).map(([lab,ops])=>`<optgroup label="${lab}">${ops.map(([v,l])=>`<option value="${v}" ${v===ST.cta?"selected":""}>${esc(l)}</option>`).join("")}</optgroup>`).join("")}</select>`;
-  let body="";
-  if(g==="BA"){
-    const rows=S.cajaBA.filter(r=>(key==="*"?/IVA/.test(r.tipo):r.tipo===key)).filter(r=>{const d=parseD(r.fecha);return d&&inPeriod({anio:d.y,mes:d.m},per);});
-    const sum=(t,k)=>S.cajaBA.filter(r=>r.tipo===t).filter(r=>{const d=parseD(r.fecha);return d&&inPeriod({anio:d.y,mes:d.m},per);}).reduce((a,r)=>a+calcBA(r)[k],0);
-    const tot=k=>rows.reduce((a,r)=>a+calcBA(r)[k],0);
-    const posIVA=sum("IVA ventas","ivaArs")-sum("IVA compras","ivaArs");
-    const usdBA=[SOC_BC,SOC_AR].map(s=>saldoCuenta(s,"Dólares caja Bs As",E.ultimoMesConSaldos(S,m)));
-    const pagosBA=S.gastos.filter(r=>r.tipo==="Caja Buenos Aires").map(r=>[r,E.gasto(S,r)]).filter(([,c])=>inPeriod(c,per));
-    body=`<div class="grid g4" style="margin-top:14px">
-      <div class="kpi"><div class="l">${key==="*"?"Comprobantes IVA":esc(key)} · neto</div><div class="v">${money(tot("netoArs"))}</div><div class="d">${num(rows.length)} comprobantes</div></div>
-      <div class="kpi"><div class="l">IVA</div><div class="v">${money(tot("ivaArs"))}</div><div class="d">Total con IVA ${money(tot("ars"))}</div></div>
-      <div class="kpi dark"><div class="l">Posición de IVA (débito − crédito)</div><div class="v">${money(posIVA)}</div><div class="d">${posIVA>0?"Saldo a pagar":"Saldo a favor"} · ventas ${money(sum("IVA ventas","ivaArs"))} / compras ${money(sum("IVA compras","ivaArs"))}</div></div>
-      <div class="kpi"><div class="l">Dólares caja Bs As (saldos)</div><div class="v" style="font-size:18px"><span style="color:var(--bc-700)">${usdBA[0]?usd(usdBA[0].saldo):"—"}</span> · <span style="color:var(--ar-700)">${usdBA[1]?usd(usdBA[1].saldo):"—"}</span></div><div class="d">BC · Arboris · pagos a cuenta Caja Bs As: ${money(pagosBA.reduce((a,[,c])=>a+c.ars,0))}</div></div></div>
-      <div class="grid g2" style="margin-top:14px"><div class="chart-box"><canvas id="chCtaM"></canvas></div>
-      <div class="tbl-wrap" style="max-height:300px"><table class="tbl"><thead><tr><th>Fecha</th><th>Soc.</th><th>Tipo</th><th>Comprobante</th><th class="n">Neto</th><th class="n">IVA</th><th class="n">Total $</th></tr></thead><tbody>
-      ${rows.sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha))).map(r=>{const c=calcBA(r);return `<tr class="row-${socCls(r.soc)}"><td>${fd(r.fecha)}</td><td>${pillSoc(r.soc)}</td><td>${esc(r.tipo)}</td><td>${esc(r.comprobante||"")} <span class="muted">${esc(r.contraparte||"")}</span></td><td class="n">${cur(r.neto,r.moneda)}</td><td class="n">${cur(c.iva,r.moneda)}</td><td class="n">${money(c.ars)}</td></tr>`;}).join("")||`<tr><td colspan="7" class="empty">Sin comprobantes en el período. Cargalos en Registros → Caja Buenos Aires (IVA).</td></tr>`}</tbody></table></div></div>
-      <div class="toolbar" style="margin-top:10px"><button class="btn ghost sm" onclick="openReg('cajaBA')">Cargar comprobantes de Caja Buenos Aires</button></div>`;
-    $("ctaCard").innerHTML=`<div class="split"><div><h3>4 · Análisis por cuenta</h3><p class="sub" style="margin:2px 0 0">Elegí una cuenta de cada sociedad o la Caja Buenos Aires.</p></div>${sel}</div>${body}`;
-    const series=t=>MES3.map((_,i)=>S.cajaBA.filter(r=>r.tipo===t&&(parseD(r.fecha)||{}).m===i+1&&(parseD(r.fecha)||{}).y===y).reduce((a,r)=>a+calcBA(r).ivaArs,0));
-    chart("chCtaM",{type:"bar",data:{labels:MES3,datasets:[{label:"IVA ventas (débito)",data:series("IVA ventas"),backgroundColor:"#334155"},{label:"IVA compras (crédito)",data:series("IVA compras"),backgroundColor:"#94a3b8"}]},options:{scales:{y:axisMoney,x:{grid:{display:false}}},plugins:{tooltip:ttMoney}}});
-  }else{
-    const soc=g==="BC"?SOC_BC:SOC_AR,cls=g==="BC"?"bc":"ar",pal=g==="BC"?BCP:ARP;
-    const list=key==="CE*"?CAJAS_EF.filter(c=>S.cuentas.some(x=>x.soc===soc&&x.cuenta===c)):[key];
-    const sal=mm=>list.map(c=>saldoCuenta(soc,c,mm)).filter(Boolean);
-    const mS=E.ultimoMesConSaldos(S,m);const now=sal(mS),prev=mS>1?sal(mS-1):[];
-    const totU=a=>a.reduce((s,x)=>s+x.usd,0);
-    const single=list.length===1?S.cuentas.find(c=>c.soc===soc&&c.cuenta===list[0]):null;
-    const mov=S.gastos.filter(r=>r.paga===soc&&list.includes(r.cuenta)).map(r=>[r,E.gasto(S,r)]).filter(([,c])=>inPeriod(c,per)).sort((a,b)=>String(b[0].fecha).localeCompare(String(a[0].fecha)));
-    const egT=mov.reduce((a,[,c])=>a+c.ars,0);
-    const byImp={};mov.forEach(([r,c])=>{byImp[r.imput]=(byImp[r.imput]||0)+c.ars;});
-    body=`<div class="grid g4" style="margin-top:14px">
-      <div class="kpi ${cls}"><div class="l">Saldo al cierre de ${mS?MESES[mS-1]:"—"}</div><div class="v">${single&&now[0]?cur(now[0].saldo,single.moneda):usd(totU(now))}</div><div class="d">${single&&single.moneda!=="USD"&&now[0]?usd(now[0].usd):list.length>1?now.map(x=>cur(x.saldo,x.moneda)).join(" · "):""}</div></div>
-      <div class="kpi ${cls}"><div class="l">Variación vs cierre anterior</div><div class="v" style="font-size:19px">${prev.length?usd(totU(now)-totU(prev)):"—"}</div><div class="d">${prev.length?varTag(varPct(totU(now),totU(prev))):"Sin cierre anterior"}</div></div>
-      <div class="kpi"><div class="l">Pagos desde la cuenta · ${per==="mes"?MESES[m-1]:"acum."}</div><div class="v">${money(egT)}</div><div class="d">${num(mov.length)} movimientos en Gastos</div></div>
-      <div class="kpi"><div class="l">Principal destino</div><div class="v" style="font-size:17px">${esc(Object.entries(byImp).sort((a,b)=>b[1]-a[1])[0]?.[0]||"—")}</div><div class="d">${Object.keys(byImp).length} imputaciones distintas</div></div></div>
-      <div class="grid g2" style="margin-top:14px"><div class="chart-box"><canvas id="chCtaM"></canvas></div>
-      <div class="tbl-wrap" style="max-height:300px"><table class="tbl"><thead><tr><th>Fecha</th><th>Cuenta</th><th>Imputación / tipo</th><th>Detalle</th><th class="n">Monto $</th></tr></thead><tbody>
-      ${mov.map(([r,c])=>`<tr><td>${fd(r.fecha)}</td><td>${ctaName(r.cuenta)}</td><td>${esc(r.imput)} <span class="muted">· ${esc(r.tipo)}</span></td><td class="muted">${esc(r.detalle||"")}</td><td class="n">${money(c.ars)}</td></tr>`).join("")||`<tr><td colspan="5" class="empty">Sin pagos registrados desde esta cuenta en el período.</td></tr>`}</tbody></table></div></div>`;
-    $("ctaCard").innerHTML=`<div class="split"><div><h3>4 · Análisis por cuenta</h3><p class="sub" style="margin:2px 0 0">Saldo de cierre (Saldos) y pagos realizados desde la cuenta (Gastos).</p></div>${sel}</div>${body}`;
-    const salS=MES3.map((_,i)=>{const a=sal(i+1);return a.length?totU(a):null;});
-    const egS=MES3.map((_,i)=>S.gastos.filter(r=>r.paga===soc&&list.includes(r.cuenta)).reduce((a,r)=>{const c=E.gasto(S,r);return a+(c.anio===y&&c.mes===i+1?c.ars/(E.tcUsd(S,i+1)||1):0);},0));
-    chart("chCtaM",{type:"bar",data:{labels:MES3,datasets:[{type:"line",label:"Saldo de cierre (USD)",data:salS,borderColor:pal[1],backgroundColor:pal[1],tension:.3,spanGaps:true},{label:"Pagos del mes (USD)",data:egS,backgroundColor:pal[5]}]},options:{scales:{y:{grid:{color:"#eef1f6"},ticks:{callback:v=>"US$ "+nf0.format(v)}},x:{grid:{display:false}}},plugins:{tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${usd(c.parsed.y)}`}}}}});
-  }
-  $("ctaSel").onchange=e=>{ST.cta=e.target.value;renderCuenta();};
-}
 
 /* =====================================================================
-   PÁGINA: RESUMEN (tortas por sociedad: movimientos por tipo de pago)
+   PÁGINA: GASTOS (egresos del libro de dinero)
    ===================================================================== */
-let RSM={per:"mes"};
-const RES_CTAS={"Bajo Cero":[["Macro","Macro"],["Santander","Santander"],["Mercado Pago","MP"],["Caja pesos","CE$"],["Caja reales","CER$"],["Caja dólares","CEUSD"]],
-  "Arboris":[["Santander","Santander"],["Mercado Pago","MP"],["Caja pesos","CE$"],["Caja reales","CER$"],["Caja dólares","CEUSD"]]};
-function torta(id,labels,vals,colors){
-  const tot=vals.reduce((a,v)=>a+v,0),el=$(id);if(!el)return;
-  if(!tot){el.parentElement.innerHTML='<div class="empty">Sin movimientos en el período.</div>';return;}
-  chart(id,{type:"doughnut",data:{labels,datasets:[{data:vals,backgroundColor:colors,borderWidth:2,borderColor:"#fff"}]},
-    options:{cutout:"55%",plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`${c.label}: ${money(c.parsed)} (${pct(c.parsed/tot)})`}}}}});
-}
-function tablaTorta(rows,colors,tot,cant){
-  return `<div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Tipo de pago</th>${cant?'<th class="n">Mov.</th>':""}<th class="n">Importe $</th><th class="n">%</th></tr></thead><tbody>
-  ${rows.map((r,k)=>r.sub?`<tr class="tot"><td>${esc(r.l)}</td>${cant?`<td class="n">${num(r.n)}</td>`:""}<td class="n">${money(r.v)}</td><td class="n">${tot?pct(r.v/tot):"—"}</td></tr>`:
-    `<tr><td><span class="legend-dot" style="background:${colors[r.ci]};margin-right:6px"></span>${r.ind?"&nbsp;&nbsp;&nbsp;":""}${r.l}</td>${cant?`<td class="n">${num(r.n)}</td>`:""}<td class="n">${money(r.v)}</td><td class="n">${tot?pct(r.v/tot):"—"}</td></tr>`).join("")}
-  <tr class="res"><td>Total</td>${cant?`<td class="n">${num(rows.filter(r=>!r.sub).reduce((a,r)=>a+r.n,0))}</td>`:""}<td class="n">${money(tot)}</td><td class="n">100 %</td></tr></tbody></table></div>`;
-}
-RENDER.resumen=function(){
-  const per=RSM.per,m=MON(),y=YR();
-  const perLbl=per==="mes"?MESES[m-1]+" "+y:"Enero a "+MESES[m-1]+" "+y;
-  const G=S.gastos.map(r=>[r,E.gasto(S,r)]).filter(([,c])=>inPeriod(c,per));
-  const D=S.diario.map(r=>[r,E.diario(S,r)]).filter(([,c])=>inPeriod(c,per));
-  const soc=(SOC,cls,pal)=>{
-    const lista=RES_CTAS[SOC],nombres=lista.map(x=>x[0]);
-    const pag=G.filter(([r])=>r.paga===SOC);
-    const fila=(cta,alias)=>{const g=pag.filter(([r])=>r.cuenta===cta);return {l:`${esc(cta)}${alias!==cta?` <span class="pill">${alias}</span>`:""}`,lab:alias===cta?cta:`${alias} · ${cta}`,v:g.reduce((a,[,c])=>a+c.ars,0),n:g.length,ef:/^Caja (pesos|reales|dólares)$/.test(cta)};};
-    const filas=lista.map(([c,a])=>fila(c,a));
-    const otras=pag.filter(([r])=>!nombres.includes(r.cuenta));
-    filas.push({l:'<span class="muted">Otras cuentas / sin cuenta asignada</span>',lab:"Otras / sin cuenta",v:otras.reduce((a,[,c])=>a+c.ars,0),n:otras.length});
-    const colors=filas.map((_,k)=>k===filas.length-1?"#cbd5e1":pal[Math.min(k,pal.length-1)]);
-    filas.forEach((f,k)=>f.ci=k);
-    const ef=filas.filter(f=>f.ef);
-    const rowsPag=[...filas.filter(f=>!f.ef&&f.lab!=="Otras / sin cuenta"),{sub:1,l:"Caja Efectivo (CE$ + CER$ + CEUSD)",v:ef.reduce((a,f)=>a+f.v,0),n:ef.reduce((a,f)=>a+f.n,0)},...ef.map(f=>({...f,ind:1})),filas[filas.length-1]];
-    const totPag=filas.reduce((a,f)=>a+f.v,0);
-    const ds=D.filter(([,c])=>c.soc===SOC);
-    const cob=[["Efectivo $ <span class=\"pill\">CE$</span>","CE$ · Efectivo $",x=>n(x[0].efe)],["Efectivo R$ <span class=\"pill\">CER$</span>","CER$ · Efectivo R$",x=>x[1].efeR$],["Efectivo USD <span class=\"pill\">CEUSD</span>","CEUSD · Efectivo USD",x=>x[1].efeUsd$],["Tarjeta","Tarjeta",x=>n(x[0].tarjeta)],["Página web","Página web",x=>n(x[0].pweb)]]
-      .map(([l,lab,f],k)=>({l,lab,v:ds.reduce((a,x)=>a+f(x),0),ci:k}));
-    const colC=[pal[3],pal[4],pal[5],pal[1],pal[0]];
-    const totCob=cob.reduce((a,f)=>a+f.v,0);
-    const rowsCob=[{sub:1,l:"Caja Efectivo (CE$ + CER$ + CEUSD)",v:cob.slice(0,3).reduce((a,f)=>a+f.v,0)},...cob.slice(0,3).map(f=>({...f,ind:1})),...cob.slice(3)];
-    return {SOC,cls,html:`<div class="card ${cls}"><div class="split"><h3>${SOC} S.R.L.</h3><span class="tag ${cls}">${esc(perLbl)}</span></div>
-      <p class="sub">Pagos: salen de Gastos según la cuenta o caja desde donde se pagó. Cobros: salen del Diario según el medio de cobro (R$ y USD pasados a pesos con el TC del mes).</p>
-      <div class="grid g2">
-        <div><h3 style="font-size:14px">Pagos por cuenta · ${money(totPag)}</h3><div class="chart-box sm"><canvas id="chRs${cls}P"></canvas></div>${tablaTorta(rowsPag,colors,totPag,true)}</div>
-        <div><h3 style="font-size:14px">Cobros por medio · ${money(totCob)}</h3><div class="chart-box sm"><canvas id="chRs${cls}C"></canvas></div>${tablaTorta(rowsCob,colC,totCob,false)}</div>
-      </div></div>`,
-      draw:()=>{torta(`chRs${cls}P`,filas.map(f=>f.lab),filas.map(f=>f.v),colors);torta(`chRs${cls}C`,cob.map(f=>f.lab),cob.map(f=>f.v),colC);}};
-  };
-  const A=soc(SOC_BC,"bc",BCP),B=soc(SOC_AR,"ar",ARP);
-  // Caja Buenos Aires
-  const ba=S.cajaBA.filter(r=>{const d=parseD(r.fecha);return d&&inPeriod({anio:d.y,mes:d.m},per);});
-  const sumBA=(tipo,s,k)=>ba.filter(r=>r.tipo===tipo&&(!s||r.soc===s)).reduce((a,r)=>a+calcBA(r)[k],0);
-  const cntBA=tipo=>ba.filter(r=>r.tipo===tipo).length;
-  const tipos=["IVA compras","IVA ventas"],colBA=["#94a3b8","#334155"];
-  const totBA=tipos.reduce((a,t)=>a+sumBA(t,null,"ars"),0);
-  const pos=sumBA("IVA ventas",null,"ivaArs")-sumBA("IVA compras",null,"ivaArs");
-  $("pg-resumen").innerHTML=`
-  <div class="page-head"><div><h2>Resumen</h2><p>Movimientos de cada sociedad agrupados por tipo de pago: cuentas bancarias, Mercado Pago y Caja Efectivo (CE$ pesos · CER$ reales · CEUSD dólares), más la Caja Buenos Aires (IVA compras / IVA ventas).</p></div>
-    <div class="seg"><button class="${per==="mes"?"on":""}" data-rper="mes">Mes: ${MESES[m-1]}</button><button class="${per==="anio"?"on":""}" data-rper="anio">Acumulado del año</button></div></div>
-  ${A.html}
-  <div style="margin-top:16px">${B.html}</div>
-  <div class="card" style="margin-top:16px;border-top:4px solid #475569"><div class="split"><h3>Caja Buenos Aires · IVA compras / IVA ventas</h3><span class="tag gray">${esc(perLbl)}</span></div>
-    <p class="sub">Comprobantes cargados en Registros → Caja Buenos Aires (IVA). Importes con IVA, en pesos.</p>
-    <div class="grid g2">
-      <div><div class="chart-box sm"><canvas id="chRsBA"></canvas></div></div>
-      <div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tipo</th><th class="n">Comprob.</th><th class="n" style="color:var(--bc-700)">BC</th><th class="n" style="color:var(--ar-700)">Arboris</th><th class="n">Total $</th><th class="n">%</th><th class="n">IVA $</th></tr></thead><tbody>
-        ${tipos.map((t,k)=>`<tr><td><span class="legend-dot" style="background:${colBA[k]};margin-right:6px"></span>${t}</td><td class="n">${num(cntBA(t))}</td><td class="n">${money(sumBA(t,SOC_BC,"ars"))}</td><td class="n">${money(sumBA(t,SOC_AR,"ars"))}</td><td class="n"><b>${money(sumBA(t,null,"ars"))}</b></td><td class="n">${totBA?pct(sumBA(t,null,"ars")/totBA):"—"}</td><td class="n">${money(sumBA(t,null,"ivaArs"))}</td></tr>`).join("")}
-        <tr class="res"><td>Posición de IVA (ventas − compras)</td><td></td><td class="n">${money(sumBA("IVA ventas",SOC_BC,"ivaArs")-sumBA("IVA compras",SOC_BC,"ivaArs"))}</td><td class="n">${money(sumBA("IVA ventas",SOC_AR,"ivaArs")-sumBA("IVA compras",SOC_AR,"ivaArs"))}</td><td class="n" colspan="3"><b>${money(pos)}</b> · ${pos>0?"saldo a pagar":"saldo a favor"}</td></tr>
-      </tbody></table></div>
-      <div class="toolbar" style="margin-top:10px"><button class="btn ghost sm" onclick="openReg('cajaBA')">Cargar comprobantes de Caja Buenos Aires</button></div></div>
-    </div></div>`;
-  $("pg-resumen").querySelectorAll("[data-rper]").forEach(x=>x.onclick=()=>{RSM.per=x.dataset.rper;render();});
-  A.draw();B.draw();
-  torta("chRsBA",tipos,tipos.map(t=>sumBA(t,null,"ars")),colBA);
+let GT={per:"mes",soc:"all",imp:"all",q:"",todos:false};
+RENDER.gastos=function(){
+  const per=GT.per,m=MON();
+  const eg=movsP(per,r=>r.tipo==="egreso");
+  const gas=eg.filter(([,c])=>c.res);
+  const gB=-gas.reduce((a,[,c])=>a+c.bc,0),gA=-gas.reduce((a,[,c])=>a+c.ar,0);
+  const noG=eg.filter(([,c])=>!c.res);
+  const errs=movsP(per).filter(([,c])=>c.control!=="OK").length;
+  const porImp=[...new Set(gas.map(([r])=>r.imput))].map(i=>{const l=gas.filter(([r])=>r.imput===i);
+    const tipos=[...new Set(l.map(([r])=>r.timp))].map(t=>{const x=l.filter(([r])=>r.timp===t);return {t,b:-x.reduce((a,[,c])=>a+c.bc,0),a:-x.reduce((a,[,c])=>a+c.ar,0),n:x.length};});
+    return {i,tipos,b:tipos.reduce((a,t)=>a+t.b,0),a:tipos.reduce((a,t)=>a+t.a,0)};}).sort((x,z)=>(z.b+z.a)-(x.b+x.a));
+  const noGp=[...new Set(noG.map(([,c])=>c.planDestino))].map(d=>({d,v:noG.filter(([,c])=>c.planDestino===d).reduce((a,[,c])=>a+c.ars,0)}));
+  const q=GT.q.trim().toLowerCase();
+  const lista=(GT.todos?eg:gas).filter(([r])=>(GT.soc==="all"||r.soc===GT.soc)&&(GT.imp==="all"||r.imput===GT.imp)&&(!q||[r.concepto,r.aux,r.timp,r.cuenta,r.comp,r.ref].some(v=>String(v??"").toLowerCase().includes(q)))).sort((a,b)=>String(b[0].fecha).localeCompare(String(a[0].fecha)));
+  const impOpts=[...new Set(eg.map(([r])=>r.imput))].sort();
+  $("pg-gastos").innerHTML=`
+  <div class="page-head"><div><h2>Gastos</h2><p>Todos los pagos del <b>libro de dinero</b>, con el plan de cuentas del libro. Los gastos compartidos (expensas, EMSA) ya están repartidos entre las sociedades. Los pagos a socios, entre sociedades y los movimientos entre cuentas propias no son gasto: se muestran aparte.</p></div>${segPer(per,"gper",m)}</div>
+  ${sinLibro()}
+  <div class="grid g4">
+    <div class="kpi bc"><div class="l"><span>Gastos</span>${pillSoc(SOC_BC)}</div><div class="v">${money(gB)}</div><div class="d">${esc(perLabel(per))}</div></div>
+    <div class="kpi ar"><div class="l"><span>Gastos</span>${pillSoc(SOC_AR)}</div><div class="v">${money(gA)}</div><div class="d">${esc(perLabel(per))}</div></div>
+    <div class="kpi"><div class="l"><span>Egresos que no son gasto</span></div><div class="v">${money(noG.reduce((a,[,c])=>a+c.ars,0))}</div><div class="d">${noGp.map(x=>`${esc(x.d)} ${money(x.v)}`).join(" · ")||"—"}</div></div>
+    <div class="kpi ${errs?"":"dark"}"><div class="l"><span>Errores del libro en el período</span></div><div class="v ${errs?"down":""}">${num(errs)}</div><div class="d">${errs?'<a href="#libro">Ver detalle en Libro de Dinero</a>':"Todo cargado sin errores"}</div></div>
+  </div>
+  <div class="grid g3" style="margin-top:16px">
+    <div class="card mix span2"><h3>Gastos por imputación</h3><p class="sub">Tocá una imputación para ver sus tipos.</p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Imputación</th><th class="n" style="color:var(--bc-700)">Bajo Cero</th><th class="n" style="color:var(--ar-700)">Arboris</th><th class="n">Total</th><th class="n">%</th><th style="width:150px">Reparto</th></tr></thead><tbody>
+      ${porImp.map(g=>`<tr class="grp ${GT.open===g.i?"open":""}" data-gimp="${esc(g.i)}"><td>${esc(g.i)}</td><td class="n">${money(g.b)}</td><td class="n">${money(g.a)}</td><td class="n"><b>${money(g.b+g.a)}</b></td><td class="n">${gB+gA?pct((g.b+g.a)/(gB+gA)):"—"}</td><td>${g.b+g.a?`<div class="bar"><i style="width:${g.b/(g.b+g.a)*100}%;background:var(--bc-500)"></i><i style="width:${g.a/(g.b+g.a)*100}%;background:var(--ar-500)"></i></div>`:""}</td></tr>
+        ${GT.open===g.i?g.tipos.map(t=>`<tr class="sub"><td>${esc(t.t)} <span class="muted">(${t.n})</span></td><td class="n">${money(t.b)}</td><td class="n">${money(t.a)}</td><td class="n">${money(t.b+t.a)}</td><td></td><td></td></tr>`).join(""):""}`).join("")||'<tr><td colspan="6" class="empty">Sin gastos en el período.</td></tr>'}
+      <tr class="res"><td>Total gastos</td><td class="n">${money(gB)}</td><td class="n">${money(gA)}</td><td class="n">${money(gB+gA)}</td><td></td><td></td></tr></tbody></table></div></div>
+    <div class="card"><h3>Dónde se va la plata</h3><p class="sub">Gastos por imputación y sociedad.</p><div class="chart-box lg"><canvas id="chGt"></canvas></div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="split"><div><h3>Pagos del libro</h3><p class="sub" style="margin:2px 0 0">${num(lista.length)} movimientos · ${esc(perLabel(per))}. Para corregir uno, corregilo en el Excel y volvé a subirlo.</p></div>
+    <div class="toolbar"><input class="in" id="gtQ" placeholder="Buscar proveedor, concepto…" value="${esc(GT.q)}" style="max-width:220px">
+      <select class="in" id="gtSoc" style="max-width:150px"><option value="all">Todas</option>${[SOC_BC,SOC_AR,"Compartido"].map(s=>`<option ${GT.soc===s?"selected":""}>${s}</option>`).join("")}</select>
+      <select class="in" id="gtImp" style="max-width:190px"><option value="all">Todas las imputaciones</option>${impOpts.map(i=>`<option ${GT.imp===i?"selected":""}>${esc(i)}</option>`).join("")}</select>
+      <label style="font-size:12.5px;display:flex;gap:5px;align-items:center"><input type="checkbox" id="gtTodos" ${GT.todos?"checked":""}> incluir los que no son gasto</label></div></div>
+    <div class="tbl-wrap tall" style="margin-top:10px"><table class="tbl"><thead><tr><th>Fecha</th><th>Cuenta</th><th>Sociedad</th><th>Imputación / tipo</th><th>Auxiliar</th><th>Concepto</th><th>Comprobante</th><th class="n">Importe</th><th class="n calc">En $</th><th class="n calc">Parte BC</th><th class="n calc">Parte Arboris</th><th class="calc">Control</th></tr></thead><tbody>
+    ${lista.slice(0,500).map(([r,c])=>`<tr class="row-${socCls(c.socCta)}"><td>${fd(r.fecha)}</td><td>${ctaLbl(r.cuenta)}</td><td>${socTxt(r.soc)}</td><td>${esc(r.imput)} <span class="muted">· ${esc(r.timp)}</span>${c.res?"":' <span class="pill">no es gasto</span>'}</td><td>${esc(r.aux||"")}</td><td class="muted">${esc(r.concepto||"")}</td><td>${esc(r.comp||"")}</td><td class="n">${cur(r.importe,MON_MAP[c.moneda])}</td><td class="n calc">${money(c.ars)}</td><td class="n calc" style="color:var(--bc-700)">${money(-c.bc)}</td><td class="n calc" style="color:var(--ar-700)">${money(-c.ar)}</td><td class="calc">${ctrlPill(c.control,c.aviso)}</td></tr>`).join("")||'<tr><td colspan="12" class="empty">Sin movimientos con estos filtros.</td></tr>'}
+    </tbody></table></div>${lista.length>500?'<p class="status">Se muestran los 500 más recientes: usá los filtros.</p>':""}</div>`;
+  $("pg-gastos").querySelectorAll("[data-gper]").forEach(b=>b.onclick=()=>{GT.per=b.dataset.gper;render();});
+  $("pg-gastos").querySelectorAll("[data-gimp]").forEach(tr=>tr.onclick=()=>{GT.open=GT.open===tr.dataset.gimp?null:tr.dataset.gimp;render();});
+  $("gtQ").onchange=e=>{GT.q=e.target.value;render();};$("gtSoc").onchange=e=>{GT.soc=e.target.value;render();};$("gtImp").onchange=e=>{GT.imp=e.target.value;render();};$("gtTodos").onchange=e=>{GT.todos=e.target.checked;render();};
+  chart("chGt",{type:"bar",data:{labels:porImp.map(g=>g.i),datasets:[{label:"Bajo Cero",data:porImp.map(g=>g.b),backgroundColor:BCP[2],stack:"s"},{label:"Arboris",data:porImp.map(g=>g.a),backgroundColor:ARP[3],stack:"s"}]},options:{indexAxis:"y",scales:{x:axisMoney,y:{grid:{display:false}}},plugins:{tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${money(c.parsed.x)}`}}}}});
 };
 
 /* =====================================================================
-   PÁGINA: RESULTADOS (Resultado BC / Arboris · Punto de equilibrio · Unidades · Entre sociedades)
+   PÁGINA: CUENTAS A COBRAR Y PAGAR (agencias, socios, entre sociedades, carga manual)
+   ===================================================================== */
+let CB={ag:"all",cp:""};
+RENDER.cobrar=function(){
+  const corte=CORTE(),cx=CXC(corte),so=SOCIOS(corte),es=ES(),P=PEND(),m=MON(),i=m-1;
+  const totAg=cx.ag.reduce((a,r)=>a+agArs(r.total,r.moneda),0),venc=cx.ag.reduce((a,r)=>a+agArs(r.d30+r.d60+r.d90+r.mas90,r.moneda),0),favor=cx.ag.reduce((a,r)=>a+agArs(r.favor,r.moneda),0);
+  const agMon=[...new Set(cx.ag.map(r=>r.moneda))],am=(v,mo)=>cur(v,MON_MAP[mo]||"$");
+  const socRows=so.rows.filter(r=>r.tipo!=="Sociedad");
+  const nosDeben=socRows.reduce((a,r)=>a+Math.max(0,n(r.bc))+Math.max(0,n(r.ar)),0),debemos=socRows.reduce((a,r)=>a+Math.max(0,-n(r.bc))+Math.max(0,-n(r.ar)),0);
+  const manualPag=P.filter(p=>p.origen==="Carga manual"&&p.tipo==="A pagar").reduce((a,p)=>a+p.ars,0);
+  if(!so.rows.some(r=>r.nombre===CB.cp))CB.cp=(socRows[0]||so.rows[0]||{}).nombre||"";
+  const lado=(soc,cls)=>{const l=P.filter(p=>p.soc===soc).sort((a,b)=>b.ars-a.ars);const c=l.filter(p=>p.tipo==="A cobrar"),pg=l.filter(p=>p.tipo==="A pagar");
+    const it=p=>`<div class="it"><span class="k" style="flex-direction:column;align-items:flex-start;gap:2px"><span>${esc(p.contraparte||"")} <span class="pill">${esc(p.origen)}</span>${p.vto&&p.vto<todayISO()?' <span class="pill bad">Vencido</span>':""}</span><small class="muted">${esc(p.detalle||"")}</small></span><span class="v">${cur(p.monto,p.moneda)}${p.vto?`<small>vto ${fd(p.vto)}</small>`:""}</span></div>`;
+    return `<div class="card ${cls}"><div class="split"><h3>${soc}</h3><span class="tag ${cls}">Neto ${money(c.reduce((a,p)=>a+p.ars,0)-pg.reduce((a,p)=>a+p.ars,0))}</span></div>
+      <div class="grid g2" style="gap:14px"><div><h3 style="font-size:13.5px">A cobrar · ${money(c.reduce((a,p)=>a+p.ars,0))}</h3><div class="list" style="max-height:280px;overflow:auto">${c.map(it).join("")||'<div class="empty">Nada a cobrar.</div>'}</div></div>
+      <div><h3 style="font-size:13.5px">A pagar · ${money(pg.reduce((a,p)=>a+p.ars,0))}</h3><div class="list" style="max-height:280px;overflow:auto">${pg.map(it).join("")||'<div class="empty">Nada a pagar.</div>'}</div></div></div></div>`;};
+  const liqs=cx.liqs.filter(l=>CB.ag==="all"||l.agencia===CB.ag);
+  const dl=so.dl.filter(r=>(r.M===CB.cp||r.N===CB.cp)&&r.fecha<=corte).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
+  const sdn=so.sdn.filter(r=>(r.soc===CB.cp||r.contra===CB.cp)&&r.fecha<=corte).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
+  $("pg-cobrar").innerHTML=`
+  <div class="page-head"><div><h2>Cuentas a cobrar y pagar</h2><p>Todo al <b>${fd(corte)}</b> (fin del mes de cierre elegido arriba). Agencias, socios y la cuenta entre sociedades salen solas del libro de dinero y de lo que se carga «sin dinero» en el Excel. Proveedores, impuestos y lo demás se cargan abajo, a mano.</p></div></div>
+  ${sinLibro()}
+  <div class="grid g4">
+    <div class="kpi bc"><div class="l"><span>Agencias · nos deben</span></div><div class="v">${money(totAg)}</div><div class="d">Vencido ${money(venc)}${favor?` · saldo a favor ${money(favor)}`:""}${agMon.some(x=>x!=="ARS")?" · lo que no es en pesos, pasado con el TC del mes":""}</div></div>
+    <div class="kpi"><div class="l"><span>Socios</span></div><div class="v" style="font-size:19px">Nos deben ${money(nosDeben)}</div><div class="d">Les debemos ${money(debemos)}</div></div>
+    <div class="kpi ${es.saldo[i]>=0?"bc":"ar"}"><div class="l"><span>Entre sociedades · cierre ${MES3[i]}</span></div><div class="v">${money(Math.abs(es.saldo[i]))}</div><div class="d"><b>${esc(es.quien[i])}</b></div></div>
+    <div class="kpi"><div class="l"><span>Carga manual · a pagar</span></div><div class="v">${money(manualPag)}</div><div class="d">Proveedores, impuestos y otros pendientes</div></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">${lado(SOC_BC,"bc")}${lado(SOC_AR,"ar")}</div>
+  <div class="card mix" style="margin-top:16px"><div class="split"><div><h3>Agencias · antigüedad de la deuda</h3><p class="sub" style="margin:2px 0 0">La deuda la crean los vouchers; lo cobrado (libro) y lo que baja sin dinero (retenciones, descuentos) se aplica solo a la liquidación más vieja.</p></div></div>
+    <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Agencia</th><th>Moneda</th><th class="n">A vencer</th><th class="n">1 a 30</th><th class="n">31 a 60</th><th class="n">61 a 90</th><th class="n">Más de 90</th><th class="n calc">Total adeudado</th><th class="n calc">Saldo a favor</th></tr></thead><tbody>
+    ${cx.ag.map(r=>`<tr><td>${esc(r.agencia)}</td><td>${esc(r.moneda)}</td><td class="n">${am(r.aVencer,r.moneda)}</td><td class="n">${am(r.d30,r.moneda)}</td><td class="n">${am(r.d60,r.moneda)}</td><td class="n">${am(r.d90,r.moneda)}</td><td class="n ${r.mas90?"down":""}">${am(r.mas90,r.moneda)}</td><td class="n calc"><b>${am(r.total,r.moneda)}</b></td><td class="n calc">${r.favor?am(r.favor,r.moneda):"—"}</td></tr>`).join("")||'<tr><td colspan="9" class="empty">Sin agencias cargadas (hojas agencias y vouchers del Excel).</td></tr>'}
+    ${agMon.map(mo=>`<tr class="res"><td>Total ${esc(mo)}</td><td></td>${["aVencer","d30","d60","d90","mas90","total","favor"].map(k=>`<td class="n">${am(cx.ag.filter(r=>r.moneda===mo).reduce((a,r)=>a+r[k],0),mo)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    <div class="split" style="margin-top:16px"><h3>Liquidaciones</h3><select class="in" id="cbAg" style="max-width:220px"><option value="all">Todas las agencias</option>${cx.ag.map(r=>`<option ${CB.ag===r.agencia?"selected":""}>${esc(r.agencia)}</option>`).join("")}</select></div>
+    <div class="tbl-wrap" style="margin-top:8px;max-height:340px"><table class="tbl"><thead><tr><th>Liquidación</th><th>Agencia</th><th>Mes</th><th class="n">Pax</th><th class="n">Importe</th><th>Vencimiento</th><th class="n calc">Cancelado</th><th class="n calc">Saldo</th><th class="n calc">Días vencido</th><th class="calc">Estado</th></tr></thead><tbody>
+    ${liqs.map(l=>`<tr><td>${esc(l.liq)}</td><td>${esc(l.agencia)}</td><td>${MES3[(parseD(l.mes)||{m:1}).m-1]} ${(parseD(l.mes)||{}).y||""}</td><td class="n">${num(l.pax)}</td><td class="n">${am(l.importe,l.moneda)}</td><td>${fd(l.vto)}</td><td class="n calc">${am(l.cancelado,l.moneda)}</td><td class="n calc"><b>${am(l.saldo,l.moneda)}</b></td><td class="n calc">${l.dias||"—"}</td><td class="calc"><span class="pill ${l.saldo===0?"ok":l.dias>0?"bad":"warn"}">${esc(l.estado)}</span></td></tr>`).join("")||'<tr><td colspan="10" class="empty">Sin liquidaciones.</td></tr>'}</tbody></table></div>
+    <details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12.5px">Ver cobros (${num(cx.cobros.length)}) y lo que bajó sin dinero (${num(cx.sd.length)})</summary>
+      <div class="grid g2" style="margin-top:8px"><div class="tbl-wrap" style="max-height:280px"><table class="tbl"><thead><tr><th>Fecha</th><th>Agencia</th><th>Concepto</th><th class="n">Importe</th><th>Origen</th><th>Control</th></tr></thead><tbody>
+        ${cx.cobros.filter(r=>CB.ag==="all"||r.agencia===CB.ag).map(r=>`<tr><td>${fd(r.fecha)}</td><td>${esc(r.agencia)}</td><td class="muted">${esc(r.concepto||"")}</td><td class="n">${am(r.importe,r.moneda)}</td><td class="muted">${esc(r.origen)}</td><td>${ctrlPill(r.control)}</td></tr>`).join("")||'<tr><td colspan="6" class="empty">Sin cobros.</td></tr>'}</tbody></table></div>
+      <div class="tbl-wrap" style="max-height:280px"><table class="tbl"><thead><tr><th>Fecha</th><th>Agencia</th><th>Tipo</th><th class="n">Importe</th><th>Comprobante</th><th>Control</th></tr></thead><tbody>
+        ${cx.sd.filter(r=>CB.ag==="all"||r.agencia===CB.ag).map(r=>`<tr><td>${fd(r.fecha)}</td><td>${esc(r.agencia)}</td><td>${esc(r.tipo||"")} <small class="muted">${esc(r.concepto||"")}</small></td><td class="n">${money(r.importe)}</td><td>${esc(r.comp||"")}</td><td>${ctrlPill(r.control)}</td></tr>`).join("")||'<tr><td colspan="6" class="empty">Sin registros.</td></tr>'}</tbody></table></div></div></details></div>
+  <div class="card mix" style="margin-top:16px"><h3>Socios y sociedades · cuentas corrientes</h3><p class="sub">Positivo = la contraparte le debe a la sociedad. Negativo = la sociedad le debe a la contraparte.</p>
+    <div class="grid g3"><div class="span2"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Contraparte</th><th>Tipo</th><th class="n" style="color:var(--bc-700)">Con Bajo Cero</th><th class="n" style="color:var(--ar-700)">Con Arboris</th><th class="n calc">Del libro</th><th class="n calc">A mano</th></tr></thead><tbody>
+      ${so.rows.map(r=>`<tr class="${r.nombre===CB.cp?"res":""}" data-cp="${esc(r.nombre)}" style="cursor:pointer"><td>${esc(r.nombre)}</td><td class="muted">${esc(r.tipo||"")}</td><td class="n">${r.bc===null?"—":money(r.bc)}</td><td class="n">${r.ar===null?"—":money(r.ar)}</td><td class="n calc">${money(r.libro)}</td><td class="n calc">${money(r.mano)}</td></tr>`).join("")}</tbody></table></div><p class="status">Tocá una fila para ver su detalle.</p></div>
+    <div><h3 style="font-size:14px">Detalle · ${esc(CB.cp)}</h3>
+      <div class="list" style="max-height:360px;overflow:auto">${[...dl.map(r=>({f:r.fecha,t:r.concepto,o:r.origen,v:r.N===CB.cp?r.O:-r.O,s:r.N===CB.cp?r.M:r.N})),...sdn.map(r=>({f:r.fecha,t:r.concepto,o:"A mano · "+r.control,v:r.contra===CB.cp?r.I:-r.I,s:r.contra===CB.cp?r.soc:r.contra}))].sort((a,b)=>String(a.f).localeCompare(String(b.f))).map(x=>`<div class="it"><span class="k" style="flex-direction:column;align-items:flex-start;gap:2px"><span>${fd(x.f)} · ${pillSoc(x.s)}</span><small class="muted">${esc(x.t||"")} · ${esc(x.o)}</small></span><span class="v ${x.v>=0?"":"down"}">${money(x.v)}</span></div>`).join("")||'<div class="empty">Sin movimientos.</div>'}</div>
+      <p class="status">Positivo = ${esc(CB.cp)} pasa a deber más.</p></div></div></div>
+  <div class="card mix" style="margin-top:16px"><div class="split"><div><h3>Cuenta entre sociedades · BC / Arboris</h3><p class="sub" style="margin:2px 0 0">Se arma sola con el libro: gastos compartidos que pagó una por las dos, gastos o cobros de una que pasaron por la cuenta de la otra, y préstamos y devoluciones. Positivo = Arboris le debe a BC.</p></div></div>
+    <div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>Concepto</th>${MES3.map((x,k)=>`<th class="n ${k===i?"sel":""}">${x}</th>`).join("")}</tr></thead><tbody>
+      <tr><td>Saldo inicial del año <input class="cell" type="number" id="esIni" value="${n(S.esInicial)||""}" placeholder="0"></td><td colspan="12"></td></tr>
+      ${[["Gastos compartidos que pagó una por las dos",es.comp],["Gastos o cobros por la cuenta de la otra",es.cruz],["Préstamos y devoluciones",es.prest]].map(([l,v])=>`<tr><td>${l}</td>${v.map((x,k)=>`<td class="n ${k===i?"sel":""}">${x?money(x):"·"}</td>`).join("")}</tr>`).join("")}
+      <tr class="tot"><td>Movimiento neto del mes</td>${es.neto.map((x,k)=>`<td class="n ${k===i?"sel":""}">${money(x)}</td>`).join("")}</tr>
+      <tr class="res"><td>Saldo al cierre</td>${es.saldo.map((x,k)=>`<td class="n ${k===i?"sel":""}">${money(x)}</td>`).join("")}</tr>
+      <tr><td>Quién le debe a quién</td>${es.quien.map((x,k)=>`<td class="n ${k===i?"sel":""}" style="font-size:11px">${x}</td>`).join("")}</tr></tbody></table></div></div>
+  <div id="cbReg" style="margin-top:16px"></div>`;
+  $("cbAg").onchange=e=>{CB.ag=e.target.value;render();};
+  $("pg-cobrar").querySelectorAll("[data-cp]").forEach(tr=>tr.onclick=()=>{CB.cp=tr.dataset.cp;render();});
+  $("esIni").onchange=e=>{S.esInicial=n(e.target.value);touch();render();};
+  regCard("cbReg","pendientes");
+};
+
+/* =====================================================================
+   PÁGINA: REGISTRO DEL LIBRO DE DINERO (carga del Excel + controles)
+   ===================================================================== */
+let LB={ym:"",q:"",solo:false};
+RENDER.libro=function(){
+  const lb=L.lb(S),meses=L.meses(S);
+  if(!meses.includes(LB.ym))LB.ym=L.ultimoMes(S,YR(),MON())||meses[meses.length-1]||"";
+  const ym=LB.ym,ymLbl=k=>{const d=parseD(k+"-01");return d?MESES[d.m-1]+" "+d.y:k;};
+  const resumenMes=k=>{const mv=lb.movs.filter(r=>mesKey(r.fecha)===k).map(r=>[r,L.mov(S,r)]);const sal=L.saldos(S,k).filter(s=>s.hay);
+    return {k,n:mv.length,ing:mv.filter(([r])=>r.tipo==="ingreso").reduce((a,[,c])=>a+c.ars,0),egr:mv.filter(([r])=>r.tipo==="egreso").reduce((a,[,c])=>a+c.ars,0),err:mv.filter(([,c])=>c.control!=="OK").length,av:mv.filter(([,c])=>c.control==="OK"&&c.aviso).length,ok:sal.filter(s=>s.estado==="OK").length,mal:sal.filter(s=>s.estado==="NO CIERRA").length,sin:sal.filter(s=>s.estado==="SIN EXTRACTO").length};};
+  const RM=meses.map(resumenMes);
+  const mv=lb.movs.filter(r=>mesKey(r.fecha)===ym).map(r=>[r,L.mov(S,r)]).sort((a,b)=>String(a[0].fecha).localeCompare(String(b[0].fecha)));
+  const probl=mv.filter(([,c])=>c.control!=="OK"||c.aviso);
+  const q=LB.q.trim().toLowerCase();
+  const lista=mv.filter(([r,c])=>(!LB.solo||c.control!=="OK"||c.aviso)&&(!q||Object.values(r).some(v=>String(v??"").toLowerCase().includes(q))));
+  const sal=ym?L.saldos(S,ym):[];
+  const cx=CXC(CORTE()),so=SOCIOS(CORTE());
+  const cnt=(l,f="control")=>{const o={};l.forEach(x=>{if(x[f]&&x[f]!=="OK")o[x[f]]=(o[x[f]]||0)+1;});return o;};
+  const ctrlBlk=(t,o,av={})=>`<div class="it"><span class="k">${t}</span><span class="v">${Object.keys(o).length||Object.keys(av).length?Object.entries(o).map(([k,v])=>`<span class="pill ${/^sin comprobante$/i.test(k)?"warn":"bad"}">${esc(k)} · ${v}</span>`).join(" ")+" "+Object.entries(av).map(([k,v])=>`<span class="pill warn">${esc(k)} · ${v}</span>`).join(" "):'<span class="pill ok">OK</span>'}</span></div>`;
+  $("pg-libro").innerHTML=`
+  <div class="page-head"><div><h2>Registro del Libro de Dinero</h2><p>Subí el Excel y el sistema actualiza solo Ventas, Gastos, Cuentas a cobrar y pagar, Resultados y los saldos de Inicio. El Excel puede traer todo junto (libro de dinero + CxC agencias + socios y sociedades) o podés elegir los tres archivos a la vez.</p></div>
+    <div class="toolbar"><button class="btn" id="lbUp">⬆ Cargar Excel del libro de dinero</button></div></div>
+  <div class="grid g3">
+    <div class="card mix span2"><h3>Qué lee de cada hoja</h3><p class="sub">Reconoce las hojas por sus encabezados, así que el nombre de la hoja no importa. Solo toma las columnas que se cargan: lo gris (fórmulas) lo recalcula la página.</p>
+      <div class="grid g3" style="gap:10px">
+        <div class="note"><b>Libro de dinero</b><br>movimientos · saldos (inicial y extracto) · cuentas y unidades · plan_de_cuentas · auxiliares · repartos</div>
+        <div class="note"><b>CxC agencias</b><br>agencias · tarifas · vouchers · sin_dinero (retenciones, descuentos) · cobros_del_libro (solo para meses que el libro no tiene)</div>
+        <div class="note green"><b>Socios y sociedades</b><br>contrapartes · sin_dinero (a mano) · del_libro (solo para meses que el libro no tiene)</div></div>
+      <p class="note warn" style="margin-top:10px">Si el Excel trae movimientos de un mes que ya estaba cargado, <b>ese mes se reemplaza completo</b>. Los demás meses no se tocan. Vouchers, tarifas, agencias, contrapartes y lo cargado «sin dinero» se reemplazan por lo que trae el Excel.</p></div>
+    <div class="card"><h3>Últimas cargas</h3><div class="list" style="max-height:260px;overflow:auto">${(lb.importes||[]).slice().reverse().slice(0,12).map(x=>`<div class="it"><span class="k" style="flex-direction:column;align-items:flex-start;gap:2px"><span>${esc(new Date(x.fecha).toLocaleString("es-AR"))}</span><small class="muted">${esc((x.archivos||[]).join(", "))}</small></span><span class="v"><small>${esc(x.usuario||"")}</small></span></div>`).join("")||'<div class="empty">Todavía no se cargó ningún Excel.</div>'}</div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>Meses cargados</h3>
+    <div class="tbl-wrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>Mes</th><th class="n">Movimientos</th><th class="n">Ingresos $</th><th class="n">Egresos $</th><th>Errores</th><th>Avisos</th><th>Saldos de cuentas</th><th></th></tr></thead><tbody>
+    ${RM.slice().reverse().map(x=>`<tr class="${x.k===ym?"res":""}"><td><a href="#libro" data-lym="${x.k}">${esc(ymLbl(x.k))}</a></td><td class="n">${num(x.n)}</td><td class="n">${money(x.ing)}</td><td class="n">${money(x.egr)}</td><td>${x.err?`<span class="pill bad">${x.err}</span>`:'<span class="pill ok">0</span>'}</td><td>${x.av?`<span class="pill warn">${x.av}</span>`:"—"}</td>
+      <td>${x.ok?`<span class="pill ok">${x.ok} OK</span> `:""}${x.mal?`<span class="pill bad">${x.mal} no cierran</span> `:""}${x.sin?`<span class="pill">${x.sin} sin extracto</span>`:""}</td><td>${isAdmin()?`<button class="btn danger sm" data-lq="${x.k}">Quitar mes</button>`:""}</td></tr>`).join("")||'<tr><td colspan="8" class="empty">Sin meses cargados.</td></tr>'}</tbody></table></div></div>
+  ${ym?`<div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Saldos por cuenta · ${esc(ymLbl(ym))}</h3><p class="sub">Saldo inicial + ingresos − egresos contra el extracto o arqueo, en la moneda de cada cuenta. Al cierre, cada cuenta tiene que dar OK.</p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cuenta</th><th class="n">Inicial</th><th class="n">Ingresos</th><th class="n">Egresos</th><th class="n calc">Calculado</th><th class="n">Extracto / arqueo</th><th class="n calc">Diferencia</th><th class="calc">Estado</th></tr></thead><tbody>
+      ${sal.filter(s=>s.hay).map(s=>{const mo=MON_MAP[s.moneda]||s.moneda;return `<tr class="row-${socCls(s.soc)}"><td>${esc(s.nombre||s.cuenta)}</td><td class="n" title="${esc(s.iniOrigen)}">${cur(s.ini,mo)}</td><td class="n">${cur(s.ing,mo)}</td><td class="n">${cur(s.egr,mo)}</td><td class="n calc">${cur(s.calc,mo)}</td><td class="n">${s.ext===null?"—":cur(s.ext,mo)}</td><td class="n calc ${s.dif?"down":""}">${s.dif===null?"—":nf2.format(s.dif)}</td><td class="calc"><span class="pill ${s.estado==="OK"?"ok":s.estado==="NO CIERRA"?"bad":""}">${s.estado}</span></td></tr>`;}).join("")||'<tr><td colspan="8" class="empty">Sin saldos para este mes.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h3>Controles</h3><p class="sub">Errores (rojo) que conviene corregir en el Excel antes del cierre, y avisos (naranja) para revisar.</p>
+      <div class="list">
+        ${ctrlBlk("Libro · "+esc(ymLbl(ym)),cnt(mv.map(([,c])=>c)),cnt(mv.filter(([,c])=>c.control==="OK").map(([,c])=>c),"aviso"))}
+        ${ctrlBlk("Agencias · vouchers",cnt(cx.vou))}${ctrlBlk("Agencias · cobros",cnt(cx.cobros))}${ctrlBlk("Agencias · sin dinero",cnt(cx.sd))}${ctrlBlk("Socios · cargado a mano",cnt(so.sdn))}
+      </div>
+      ${probl.length?`<div class="tbl-wrap" style="margin-top:10px;max-height:260px"><table class="tbl"><thead><tr><th>Fecha</th><th>Cuenta</th><th>Concepto</th><th class="n">Importe</th><th>Problema</th></tr></thead><tbody>${probl.map(([r,c])=>`<tr><td>${fd(r.fecha)}</td><td>${esc(r.cuenta)}</td><td>${esc(r.concepto||"")}</td><td class="n">${nf2.format(n(r.importe))}</td><td>${ctrlPill(c.control,c.aviso)}</td></tr>`).join("")}</tbody></table></div>`:""}</div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="split"><div><h3>Movimientos · ${esc(ymLbl(ym))}</h3><p class="sub" style="margin:2px 0 0">${num(lista.length)} de ${num(mv.length)} · columnas grises calculadas por la página.</p></div>
+    <div class="toolbar"><input class="in" id="lbQ" placeholder="Buscar…" value="${esc(LB.q)}" style="max-width:220px"><label style="font-size:12.5px;display:flex;gap:5px;align-items:center"><input type="checkbox" id="lbSolo" ${LB.solo?"checked":""}> solo con errores o avisos</label></div></div>
+    <div class="tbl-wrap tall" style="margin-top:10px"><table class="tbl"><thead><tr><th>Fecha</th><th>Cuenta</th><th>Tipo</th><th>Concepto</th><th>Sociedad</th><th>Unidad</th><th>Imputación / tipo</th><th>Auxiliar</th><th class="n">Importe</th><th class="n calc">Neto $ ±</th><th class="calc">Destino</th><th class="n calc">Parte BC</th><th class="n calc">Parte Arboris</th><th class="n calc">Deuda entre soc.</th><th class="calc">Control</th></tr></thead><tbody>
+    ${lista.map(([r,c])=>`<tr class="row-${socCls(c.socCta)}"><td>${fd(r.fecha)}</td><td>${esc(r.cuenta)}</td><td>${esc(r.tipo)}</td><td>${esc(r.concepto||"")}</td><td>${socTxt(r.soc)}</td><td>${esc(r.unidad||"")}</td><td>${esc(r.imput||"")} <span class="muted">· ${esc(r.timp||"")}</span></td><td>${esc(r.aux||"")}</td><td class="n">${cur(r.importe,MON_MAP[c.moneda]||"$")}</td><td class="n calc">${money(c.neto)}</td><td class="calc">${esc(c.destino)}</td><td class="n calc">${money(c.bc)}</td><td class="n calc">${money(c.ar)}</td><td class="n calc">${c.X?money(c.X):"·"}</td><td class="calc">${ctrlPill(c.control,c.aviso)}</td></tr>`).join("")||'<tr><td colspan="15" class="empty">Sin movimientos.</td></tr>'}
+    </tbody></table></div></div>`:""}`;
+  $("lbUp").onclick=()=>$("fileLibro").click();
+  $("pg-libro").querySelectorAll("[data-lym]").forEach(a=>a.onclick=e=>{e.preventDefault();LB.ym=a.dataset.lym;render();});
+  $("pg-libro").querySelectorAll("[data-lq]").forEach(b=>b.onclick=()=>{const k=b.dataset.lq;if(!confirm(`¿Quitar del sistema los movimientos y saldos de ${ymLbl(k)}? Se puede volver a cargar subiendo el Excel.`))return;
+    lb.movs=lb.movs.filter(r=>mesKey(r.fecha)!==k);delete lb.saldos[k];touch();render();});
+  if($("lbQ"))$("lbQ").onchange=e=>{LB.q=e.target.value;render();};
+  if($("lbSolo"))$("lbSolo").onchange=e=>{LB.solo=e.target.checked;render();};
+};
+
+/* ---------- Lectura del Excel del libro de dinero (hojas reconocidas por encabezado) ---------- */
+const HN=s=>String(s??"").trim().toLowerCase();
+const SIG={
+  movs:["fecha","cuenta","tipo","imputacion","tipo_imputacion","importe"],
+  socDL:["fecha","cuenta","imputacion","auxiliar","sociedad de la cuenta","destino"],
+  lsaldos:["cuenta","saldo inicial"],
+  plan:["imputacion","tipo_imputacion","aplica_a"],
+  cuentas:["cuenta","nombre","sociedad","moneda"],
+  aux:["auxiliar","tipo","sigla"],
+  repartos:["reparto","bajo cero","arboris"],
+  agencias:["codigo","agencia","plazo_dias"],
+  tarifas:["categoria","agencia","precio","desde","hasta"],
+  vouchers:["fecha","agencia","voucher","categoria","cantidad"],
+  cobrosHoja:["fecha","cuenta","agencia (auxiliar)","importe"],
+  cxcSD:["fecha","agencia","tipo","importe","aprobado_por"],
+  contrapartes:["nombre","tipo","sigla"],
+  socSD:["fecha","sociedad","contraparte","sentido","importe"]};
+function leerHoja(ws){
+  if(!ws||!ws["!ref"])return null;const rg=XLSX.utils.decode_range(ws["!ref"]);
+  const val=(r,c)=>{const x=ws[XLSX.utils.encode_cell({r,c})];return x&&x.v!==undefined?x.v:null;};
+  for(let r=rg.s.r;r<=Math.min(rg.e.r,rg.s.r+12);r++){
+    const hdr=[];for(let c=rg.s.c;c<=rg.e.c;c++)hdr[c]=HN(val(r,c));
+    const has=k=>hdr.includes(k);
+    for(const [tipo,keys] of Object.entries(SIG)){
+      if(!keys.every(has))continue;
+      if(tipo==="socDL"&&has("tipo_imputacion"))continue;
+      if(tipo==="lsaldos"&&!hdr.some(h=>h&&h.startsWith("saldo extracto")))continue;
+      if(tipo==="cuentas"&&has("auxiliar"))continue;
+      const col=(name,nth=0)=>{let k=-1;for(let c=rg.s.c;c<=rg.e.c;c++)if(hdr[c]===name||(name.endsWith("*")&&hdr[c]&&hdr[c].startsWith(name.slice(0,-1)))){k++;if(k===nth)return c;}return -1;};
+      const rows=[];for(let rr=r+1;rr<=rg.e.r;rr++){rows.push(rr);}
+      const arriba=[];for(let rr=rg.s.r;rr<r;rr++)for(let c=rg.s.c;c<=rg.e.c;c++){const v=val(rr,c);if(v!==null&&v!=="")arriba.push(v);}
+      return {tipo,hdr,col,val,rows,arriba};
+    }
+  }
+  return null;
+}
+const sv=v=>v===null||v===undefined?"":typeof v==="string"?v.trim():v;
+function extraer(h){
+  const g=(rr,name,nth)=>{const c=h.col(name,nth);return c<0?null:sv(h.val(rr,c));};
+  const out=[];
+  const T=h.tipo;
+  for(const rr of h.rows){
+    if(T==="movs"){const fecha=xdate(g(rr,"fecha")),cuenta=g(rr,"cuenta");if(!fecha||!cuenta)continue;
+      out.push({id:uid(),fecha,cuenta:String(cuenta),tipo:HN(g(rr,"tipo")),concepto:g(rr,"concepto"),soc:g(rr,"sociedad"),unidad:g(rr,"unidad"),imput:g(rr,"imputacion"),timp:g(rr,"tipo_imputacion"),aux:g(rr,"auxiliar"),ref:g(rr,"referencia"),importe:n(g(rr,"importe")),tc:g(rr,"tipo_cambio")===""?null:n(g(rr,"tipo_cambio")),comp:g(rr,"comprobante"),idt:g(rr,"id_transf*")});}
+    else if(T==="lsaldos"){const cuenta=g(rr,"cuenta"),ini=g(rr,"saldo inicial"),ext=g(rr,"saldo extracto*");if(!cuenta||(typeof ini!=="number"&&typeof ext!=="number"))continue;out.push({cuenta:String(cuenta),ini:typeof ini==="number"?ini:null,ext:typeof ext==="number"?ext:null});}
+    else if(T==="cuentas"){const mon=String(g(rr,"moneda")).toUpperCase(),cta=g(rr,"cuenta");if(cta&&["ARS","USD","BRL"].includes(mon))out.push({cuenta:String(cta),nombre:g(rr,"nombre"),soc:g(rr,"sociedad"),tipo:g(rr,"tipo"),moneda:mon});
+      const uc=h.col("unidad");if(uc>=0){const u=sv(h.val(rr,uc));let sc=-1;for(let c=uc+1;c<uc+4;c++)if(h.hdr[c]==="sociedad"){sc=c;break;}const s=sc>=0?sv(h.val(rr,sc)):"";if(u&&(s===SOC_BC||s===SOC_AR))(h.unidades=h.unidades||[]).push({unidad:u,soc:s});}}
+    else if(T==="plan"){const ap=HN(g(rr,"aplica_a"));if(!["ingreso","egreso","ambos"].includes(ap))continue;let ob=HN(g(rr,"auxiliar_obligatorio"));if(ob==="si")ob="sí";
+      out.push({imput:g(rr,"imputacion"),tipo:g(rr,"tipo_imputacion"),aplica:ap,destino:g(rr,"destino"),auxTipo:g(rr,"auxiliar_tipo"),auxOblig:ob,reparto:g(rr,"reparto")});}
+    else if(T==="aux"){const t=g(rr,"tipo");if(!g(rr,"auxiliar")||!VA_A[t])continue;out.push({aux:g(rr,"auxiliar"),tipo:t,sigla:g(rr,"sigla")});}
+    else if(T==="repartos"){const b=g(rr,"bajo cero");if(!g(rr,"reparto")||typeof b!=="number")continue;out.push({reparto:g(rr,"reparto"),bc:b,ar:n(g(rr,"arboris"))});}
+    else if(T==="agencias"){if(!g(rr,"agencia")||!g(rr,"codigo"))continue;out.push({cod:g(rr,"codigo"),agencia:g(rr,"agencia"),moneda:String(g(rr,"moneda")||"ARS").toUpperCase(),plazo:n(g(rr,"plazo_dias"))});}
+    else if(T==="tarifas"){const p=g(rr,"precio");if(!g(rr,"categoria")||typeof p!=="number")continue;out.push({cat:g(rr,"categoria"),agencia:g(rr,"agencia")||"(todas)",moneda:String(g(rr,"moneda")||"ARS").toUpperCase(),precio:p,desde:xdate(g(rr,"desde")),hasta:xdate(g(rr,"hasta"))});}
+    else if(T==="vouchers"){const fecha=xdate(g(rr,"fecha"));if(!fecha||!g(rr,"agencia"))continue;out.push({fecha,agencia:g(rr,"agencia"),voucher:g(rr,"voucher"),pax:g(rr,"pasajero / guía"),cat:g(rr,"categoria"),cant:n(g(rr,"cantidad"))});}
+    else if(T==="cobrosHoja"){const fecha=xdate(g(rr,"fecha"));if(!fecha||!g(rr,"agencia (auxiliar)"))continue;out.push({fecha,cuenta:g(rr,"cuenta"),agencia:g(rr,"agencia (auxiliar)"),concepto:g(rr,"concepto"),ref:g(rr,"referencia"),importe:n(g(rr,"importe")),moneda:String(g(rr,"moneda")||"ARS").toUpperCase()});}
+    else if(T==="cxcSD"){const fecha=xdate(g(rr,"fecha"));if(!fecha||!g(rr,"agencia"))continue;out.push({fecha,agencia:g(rr,"agencia"),tipo:g(rr,"tipo"),concepto:g(rr,"concepto"),importe:n(g(rr,"importe")),comp:g(rr,"comprobante"),aprob:g(rr,"aprobado_por")});}
+    else if(T==="contrapartes"){const t=g(rr,"tipo");if(!g(rr,"nombre")||!["Socio","Sociedad"].includes(t))continue;out.push({nombre:g(rr,"nombre"),tipo:t,sigla:g(rr,"sigla")});}
+    else if(T==="socDL"){const fecha=xdate(g(rr,"fecha"));if(!fecha)continue;const imp=n(g(rr,"importe ars")),tp=HN(g(rr,"tipo"));const nt=g(rr,"neto ars ±");
+      out.push({fecha,cuenta:g(rr,"cuenta"),tipo:tp,concepto:g(rr,"concepto"),soc:g(rr,"sociedad"),imput:g(rr,"imputacion"),aux:g(rr,"auxiliar"),socCta:g(rr,"sociedad de la cuenta"),neto:typeof nt==="number"?nt:(tp==="ingreso"?imp:-imp),destino:g(rr,"destino"),deuda:n(g(rr,"deuda entre sociedades"))});}
+    else if(T==="socSD"){const fecha=xdate(g(rr,"fecha"));if(!fecha||!g(rr,"contraparte"))continue;out.push({fecha,soc:g(rr,"sociedad"),contra:g(rr,"contraparte"),sentido:g(rr,"sentido"),concepto:g(rr,"concepto"),importe:n(g(rr,"importe")),comp:g(rr,"comprobante"),aprob:g(rr,"aprobado_por")});}
+  }
+  return out;
+}
+async function importarLibro(files){
+  if(typeof XLSX==="undefined"){alert("No se pudo cargar el lector de Excel (revisá internet).");return;}
+  const got={},nombres=[],hojas=[];
+  for(const f of files){nombres.push(f.name);
+    const wb=XLSX.read(await f.arrayBuffer(),{type:"array",cellDates:false});
+    for(const sn of wb.SheetNames){const h=leerHoja(wb.Sheets[sn]);if(!h)continue;const rows=extraer(h);
+      if(h.tipo==="lsaldos"){const txt=h.arriba.map(String).join(" ");let ym=(txt.match(/(\d{4})-(\d{2})/)||[])[0]||"";
+        const fd0=h.arriba.find(v=>typeof v==="number"&&v>30000&&v<80000);if(fd0)ym=mesKey(xdate(fd0));
+        if(!ym){const mm=[...new Set((got.movs||[]).map(r=>mesKey(r.fecha)))];if(mm.length===1)ym=mm[0];}
+        if(!ym){alert(`La hoja «${sn}» tiene saldos pero no encontré de qué mes son (falta «Mes del libro»). Se ignora.`);continue;}
+        (got.lsaldos=got.lsaldos||{})[ym]=rows;hojas.push(`${sn} → saldos de ${ym} (${rows.length} cuentas)`);continue;}
+      if(h.tipo==="cuentas"&&h.unidades)got.unidades=(got.unidades||[]).concat(h.unidades);
+      got[h.tipo]=(got[h.tipo]||[]).concat(rows);hojas.push(`${sn} → ${h.tipo} (${rows.length} filas)`);}}
+  if(!hojas.length){alert("No reconocí ninguna hoja del libro de dinero, CxC agencias ni socios y sociedades. Revisá que los encabezados estén como en el modelo (por ejemplo: fecha, cuenta, tipo, imputacion, tipo_imputacion, importe).");return;}
+  const next=normLibro(JSON.parse(JSON.stringify(S.libro||LIBRO0())));
+  const cambios=[];
+  const rep=(obj,k,v,lbl)=>{if(v){obj[k]=v;cambios.push(`${lbl}: ${v.length}`);}};
+  rep(next.cfg,"cuentas",got.cuentas,"Cuentas");if(got.unidades&&got.unidades.length)rep(next.cfg,"unidades",got.unidades,"Unidades");
+  rep(next.cfg,"plan",got.plan,"Plan de cuentas");rep(next.cfg,"aux",got.aux,"Auxiliares");rep(next.cfg,"repartos",got.repartos,"Repartos");
+  if(got.movs){const ms=[...new Set(got.movs.map(r=>mesKey(r.fecha)))].sort();next.movs=next.movs.filter(r=>!ms.includes(mesKey(r.fecha))).concat(got.movs);cambios.push(`Movimientos: ${got.movs.length} (${ms.join(", ")} se reemplazan)`);}
+  if(got.lsaldos)Object.entries(got.lsaldos).forEach(([k,v])=>{next.saldos[k]=v;cambios.push(`Saldos de ${k}: ${v.length} cuentas`);});
+  rep(next.cxc,"agencias",got.agencias,"Agencias");rep(next.cxc,"tarifas",got.tarifas,"Tarifas");rep(next.cxc,"vouchers",got.vouchers,"Vouchers");rep(next.cxc,"cobrosHoja",got.cobrosHoja,"Cobros de agencias (hoja)");rep(next.cxc,"sinDinero",got.cxcSD,"Agencias sin dinero");
+  rep(next.soc,"contrapartes",got.contrapartes,"Contrapartes");rep(next.soc,"delLibroHoja",got.socDL,"Socios del libro (hoja)");rep(next.soc,"sinDinero",got.socSD,"Socios a mano");
+  if(!confirm("Se leyó:\n• "+cambios.join("\n• ")+"\n\n¿Actualizar el sistema con estos datos?"))return;
+  next.importes=(next.importes||[]).concat([{fecha:new Date().toISOString(),usuario:user?.email||"",archivos:nombres,resumen:cambios}]).slice(-40);
+  S.libro=next;
+  const ms=L.meses(S);if(ms.length&&!ms.some(k=>k.startsWith(String(S.year)))){const y0=+ms[ms.length-1].slice(0,4);if(confirm(`Los datos del libro son de ${y0} y el sistema está en ${S.year}. ¿Cambiar el año del cierre a ${y0}?`)){S.year=y0;$("gYear").textContent=S.year;}}
+  touch();render();
+  alert("Libro de dinero actualizado.\n\n"+hojas.join("\n"));
+}
+$("fileLibro").onchange=async e=>{const fs=[...(e.target.files||[])];e.target.value="";if(!fs.length)return;try{await importarLibro(fs);}catch(err){console.error(err);alert("Error al leer el Excel: "+(err.message||err));}};
+
+/* =====================================================================
+   PÁGINA: RESULTADOS (desde el libro de dinero · punto de equilibrio · unidades)
    ===================================================================== */
 let RS={soc:SOC_BC,open:new Set()};
 RENDER.resultados=function(){
@@ -1172,26 +1420,29 @@ RENDER.resultados=function(){
     if(r.kind==="sub"&&!RS.open.has(r.grupo))return "";
     const c={group:"grp"+(RS.open.has(r.label)?" open":""),total:"tot",result:"res",usd:"tot",sub:"sub"}[r.kind]||"";
     return `<tr class="${c}" ${r.kind==="group"?`data-grp="${esc(r.label)}"`:""}><td style="white-space:nowrap">${esc(r.label)}</td>${fmtRow(r)}</tr>`;}).join("");
-  const eq=EQ(soc),es=ES(),pal=soc===SOC_BC?BCP:ARP;
-  const pk=soc===SOC_BC?"bc":"ar";
-  const uc=(title,s,cls2,rows)=>`<div class="kpi ${cls2}"><div class="l"><span>${title}</span>${pillSoc(s)}</div>${rows.map(([l,a,b,inv,fmt])=>`<div class="split" style="margin-top:6px;font-size:13px"><span class="muted">${l}</span><span><b>${fmt(a)}</b> ${varTag(m>1?varPct(a,b):null,inv)}</span></div>`).join("")}</div>`;
-  const U=(u,campo)=>[E.ingresosUnidad(S,u,m),m>1?E.ingresosUnidad(S,u,m-1):0];
-  const G=(soc2,imp,mm)=>E.gastoSum(S,soc2,mm,r=>r.imput===imp);
+  const eq=EQ(soc),pal=soc===SOC_BC?BCP:ARP,pk=soc===SOC_BC?"bc":"ar";
+  /* Unidades: ventas y costos propios desde el libro (movimientos con unidad); pax, fotos y comensales desde el diario */
+  const LM=L.lb(S).movs.map(r=>[r,L.mov(S,r)]).filter(([,c])=>c.res&&c.anio===YR());
+  const uIng=(u,mm)=>LM.filter(([r,c])=>r.tipo==="ingreso"&&r.unidad===u&&c.mes===mm).reduce((a,[,c])=>a+c.ars,0);
+  const uCos=(u,mm,f)=>LM.filter(([r,c])=>r.tipo==="egreso"&&r.unidad===u&&c.mes===mm&&(!f||f(r))).reduce((a,[,c])=>a+c.ars,0);
   const dS=(u,c,mm)=>E.diarioSum(S,u,mm,c);
-  const mb=[dS("Monki Bar","ingresos",m)-G(SOC_BC,"Bar Cálido",m),m>1?dS("Monki Bar","ingresos",m-1)-G(SOC_BC,"Bar Cálido",m-1):0];
-  const ib=[dS("Icebar","ingresos",m)-G(SOC_BC,"Bar Frío",m),m>1?dS("Icebar","ingresos",m-1)-G(SOC_BC,"Bar Frío",m-1):0];
-  const fo=[dS("Fotografía","ingresos",m)-G(SOC_BC,"Fotografía",m),m>1?dS("Fotografía","ingresos",m-1)-G(SOC_BC,"Fotografía",m-1):0];
-  const fp=[dS("Fly Park","ingresos",m)-G(SOC_AR,"Fly Park",m),m>1?dS("Fly Park","ingresos",m-1)-G(SOC_AR,"Fly Park",m-1):0];
-  const paxI=k=>dS("Icebar","pax",k),paxF=k=>dS("Fly Park","pax",k);
-  const comis=(soc2,imp,mm)=>E.gastoSum(S,soc2,mm,r=>r.imput===imp&&r.tipo==="Comisiones");
+  const pair=f=>[f(m),m>1?f(m-1):0];
+  const uc=(title,s,cls2,rows)=>`<div class="kpi ${cls2}"><div class="l"><span>${esc(title)}</span>${pillSoc(s)}</div>${rows.map(([l,[a,b],inv,fmt])=>`<div class="split" style="margin-top:6px;font-size:13px"><span class="muted">${l}</span><span><b>${fmt(a)}</b> ${varTag(m>1?varPct(a,b):null,inv)}</span></div>`).join("")}</div>`;
+  const unidades=[...L.unidadesDe(S,SOC_BC).map(u=>[u,SOC_BC]),...L.unidadesDe(S,SOC_AR).map(u=>[u,SOC_AR])];
+  const cards=unidades.map(([u,s])=>{const rows=[["Ingreso neto",pair(k=>uIng(u,k)-uCos(u,k)),false,money],["Ventas (libro)",pair(k=>uIng(u,k)),false,money],["Costos propios",pair(k=>uCos(u,k)),true,money]];
+    if(u==="Icebar"||u==="Fly Park"){rows.push(["Pasajeros (vend.+lib.+free)",pair(k=>dS(u,"pax",k)),false,num]);rows.push(["Neto por pasajero",pair(k=>dS(u,"pax",k)?(uIng(u,k)-uCos(u,k))/dS(u,"pax",k):0),false,money]);rows.push(["Comisiones",pair(k=>uCos(u,k,r=>r.imput==="Comisiones")),true,money]);}
+    if(u==="Fotografía"){rows.push(["Fotos vendidas",pair(k=>dS(u,"fotos",k)),false,num]);rows.push(["% fotos / pax Icebar",pair(k=>dS("Icebar","pax",k)?dS(u,"fotos",k)/dS("Icebar","pax",k):0),false,v=>pct(v)]);}
+    if(u==="Monki Bar")rows.push(["Comensales",pair(k=>dS(u,"comensales",k)),false,num]);
+    return uc(u,s,socCls(s),rows);}).join("");
   $("pg-resultados").innerHTML=`
-  <div class="page-head"><div><h2>Resultados de gestión</h2><p>Todo automático desde Diario y Gastos. Tocá un grupo de gastos (▸) para ver el detalle. La columna amarilla es el mes de cierre elegido.</p></div>
+  <div class="page-head"><div><h2>Resultados de gestión</h2><p>Todo automático desde el <b>libro de dinero</b>: ingresos por unidad y gastos con el plan de cuentas del libro (los compartidos ya repartidos). Tocá un grupo de gastos (▸) para ver el detalle. La columna amarilla es el mes de cierre elegido.</p></div>
     <div class="toolbar"><div class="seg"><button class="bc ${soc===SOC_BC?"on":""}" data-soc="${SOC_BC}">Bajo Cero S.R.L.</button><button class="ar ${soc===SOC_AR?"on":""}" data-soc="${SOC_AR}">Arboris S.R.L.</button></div>
     <button class="btn ghost sm" id="rsAll">${RS.open.size?"Contraer":"Expandir"} todo</button></div></div>
+  ${sinLibro()}
   <div class="card ${cls}"><h3>Resultado de gestión · ${esc(soc)} S.R.L.</h3>
     <div class="tbl-wrap" style="margin-top:10px"><table class="tbl ${cls}-theme"><thead><tr><th>Concepto</th>${MES3.map((x,k)=>`<th class="n ${k===i?"sel":""}">${x}</th>`).join("")}<th class="n calc">1º T</th><th class="n calc">2º T</th><th class="n calc">3º T</th><th class="n calc">4º T</th><th class="n calc">Año</th><th class="n calc">% s/ ing.</th></tr></thead><tbody>${body}</tbody></table></div></div>
   <div class="grid g2" style="margin-top:16px">
-    <div class="card ${cls}"><h3>Punto de equilibrio · ${soc===SOC_BC?"Icebar":"Fly Park"}</h3><p class="sub">Pax necesarios = costos fijos ÷ (precio de venta − costo variable unitario). Verde = se superó · rojo = no se llegó. Precio y costo variable se editan acá.</p>
+    <div class="card ${cls}"><h3>Punto de equilibrio · ${soc===SOC_BC?"Icebar":"Fly Park"}</h3><p class="sub">Pax necesarios = costos fijos (total de gastos del mes) ÷ (precio de venta − costo variable unitario). Verde = se superó · rojo = no se llegó. Precio y costo variable se editan acá.</p>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th></th>${MES3.map((x,k)=>`<th class="n ${k===i?"sel":""}">${x}</th>`).join("")}<th class="n calc">Prom.</th><th class="n calc">Anual</th></tr></thead><tbody>
         <tr><td>Costos fijos</td>${eq.cf.map((v,k)=>`<td class="n ${k===i?"sel":""}">${num(v)}</td>`).join("")}<td class="n calc">${num(eq.avg.cf)}</td><td class="n calc">${num(eq.avg.cf*12)}</td></tr>
         <tr><td>Precio unitario</td>${eq.precio.map((v,k)=>`<td class="n ${k===i?"sel":""}"><input class="cell" style="width:80px" type="number" data-pe="precio|${k}" value="${S.pe[pk].precio[k]??""}"></td>`).join("")}<td class="n calc">${num(eq.avg.precio)}</td><td class="calc"></td></tr>
@@ -1199,27 +1450,14 @@ RENDER.resultados=function(){
         <tr class="res"><td>Punto de equilibrio (pax)</td>${eq.pePax.map((v,k)=>`<td class="n ${k===i?"sel":""}">${num(v)}</td>`).join("")}<td class="n calc">${num(eq.avg.pePax)}</td><td class="n calc">${num(eq.avg.pePax*12)}</td></tr>
         <tr><td>Pasajeros reales</td>${eq.pax.map((v,k)=>`<td class="n ${k===i?"sel":""} ${eq.pePax[k]?(v>=eq.pePax[k]?"up":"down"):""}"><b>${num(v)}</b></td>`).join("")}<td class="n calc">${num(eq.avg.pax)}</td><td class="n calc">${num(eq.avg.pax*12)}</td></tr>
       </tbody></table></div><div class="chart-box sm" style="margin-top:12px"><canvas id="chPE"></canvas></div></div>
-    <div class="card mix"><h3>¿Cómo salió cada unidad? · ${MESES[i]}</h3><p class="sub">Ingreso neto = ventas de la unidad − sus costos propios (no incluye Expensas). ▲ verde = mejora vs mes anterior (en costos y comisiones subir es empeorar).</p>
-      <div class="grid g2" style="gap:10px">
-        ${uc("Monki Bar",SOC_BC,"bc",[["Ingreso neto",...mb,false,money],["Ingresos",dS("Monki Bar","ingresos",m),m>1?dS("Monki Bar","ingresos",m-1):0,false,money],["Costos Bar Cálido",G(SOC_BC,"Bar Cálido",m),m>1?G(SOC_BC,"Bar Cálido",m-1):0,true,money],["Comensales",dS("Monki Bar","comensales",m),m>1?dS("Monki Bar","comensales",m-1):0,false,num]])}
-        ${uc("Icebar",SOC_BC,"bc",[["Ingreso neto",...ib,false,money],["Pasajeros (vend.+lib.+free)",paxI(m),m>1?paxI(m-1):0,false,num],["Neto por ticket",paxI(m)?dS("Icebar","ingresos",m)/paxI(m):0,m>1&&paxI(m-1)?dS("Icebar","ingresos",m-1)/paxI(m-1):0,false,money],["Comisiones",comis(SOC_BC,"Bar Frío",m),m>1?comis(SOC_BC,"Bar Frío",m-1):0,true,money]])}
-        ${uc("Fotografía",SOC_BC,"bc",[["Ingreso neto",...fo,false,money],["Fotos vendidas",dS("Fotografía","fotos",m),m>1?dS("Fotografía","fotos",m-1):0,false,num],["% fotos / pax Icebar",paxI(m)?dS("Fotografía","fotos",m)/paxI(m):0,m>1&&paxI(m-1)?dS("Fotografía","fotos",m-1)/paxI(m-1):0,false,v=>pct(v)]])}
-        ${uc("Fly Park",SOC_AR,"ar",[["Ingreso neto",...fp,false,money],["Pasajeros (vend.+lib.+free)",paxF(m),m>1?paxF(m-1):0,false,num],["Neto por ticket",paxF(m)?dS("Fly Park","ingresos",m)/paxF(m):0,m>1&&paxF(m-1)?dS("Fly Park","ingresos",m-1)/paxF(m-1):0,false,money],["Comisiones",comis(SOC_AR,"Fly Park",m),m>1?comis(SOC_AR,"Fly Park",m-1):0,true,money]])}
-      </div></div>
+    <div class="card mix"><h3>¿Cómo salió cada unidad? · ${MESES[i]}</h3><p class="sub">Ingreso neto = ventas de la unidad − sus costos propios (los movimientos del libro que tienen esa unidad cargada). ▲ verde = mejora vs mes anterior (en costos y comisiones subir es empeorar).</p>
+      <div class="grid g2" style="gap:10px">${cards||'<div class="empty">Sin unidades configuradas.</div>'}</div></div>
   </div>
-  <div class="card mix" style="margin-top:16px"><div class="split"><div><h3>Cuenta entre sociedades · BC / Arboris</h3><p class="sub" style="margin:2px 0 0">Se arma sola desde Gastos: lo que una sociedad paga por la otra y las transferencias «Entre sociedades». Positivo = Arboris le debe a BC.</p></div>
-    <div class="kpi ${es.saldo[i]>=0?"bc":"ar"}" style="min-width:260px"><div class="l">Saldo al cierre de ${MESES[i]}</div><div class="v" style="font-size:20px">${money(Math.abs(es.saldo[i]))}</div><div class="d"><b>${es.quien[i]}</b></div></div></div>
-    <div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>Concepto</th>${MES3.map((x,k)=>`<th class="n ${k===i?"sel":""}">${x}</th>`).join("")}</tr></thead><tbody>
-      <tr><td>Saldo inicial del año <input class="cell" type="number" id="esIni" value="${n(S.esInicial)||""}" placeholder="0"></td><td colspan="12"></td></tr>
-      ${[["(+) Gastos pagados por BC que le corresponden a Arboris",es.a],["(−) Gastos pagados por Arboris que le corresponden a BC",es.b],["(+) Transferencias de BC a Arboris",es.c],["(−) Transferencias de Arboris a BC",es.d]].map(([l,v])=>`<tr><td>${l}</td>${v.map((x,k)=>`<td class="n ${k===i?"sel":""}">${x?money(x):"·"}</td>`).join("")}</tr>`).join("")}
-      <tr class="tot"><td>Movimiento neto del mes</td>${es.neto.map((x,k)=>`<td class="n ${k===i?"sel":""}">${money(x)}</td>`).join("")}</tr>
-      <tr class="res"><td>Saldo al cierre</td>${es.saldo.map((x,k)=>`<td class="n ${k===i?"sel":""}">${money(x)}</td>`).join("")}</tr>
-      <tr><td>Quién le debe a quién</td>${es.quien.map((x,k)=>`<td class="n ${k===i?"sel":""}" style="font-size:11px">${x}</td>`).join("")}</tr></tbody></table></div></div>`;
+  <p class="note" style="margin-top:16px">La cuenta entre Bajo Cero y Arboris está ahora en <a href="#cobrar">Cuentas a cobrar y pagar</a>.</p>`;
   $("pg-resultados").querySelectorAll("[data-soc]").forEach(b=>b.onclick=()=>{RS.soc=b.dataset.soc;render();});
   $("pg-resultados").querySelectorAll("[data-grp]").forEach(tr=>tr.onclick=()=>{const g=tr.dataset.grp;RS.open.has(g)?RS.open.delete(g):RS.open.add(g);render();});
   $("rsAll").onclick=()=>{if(RS.open.size)RS.open.clear();else R.rows.filter(r=>r.kind==="group").forEach(r=>RS.open.add(r.label));render();};
   $("pg-resultados").querySelectorAll("[data-pe]").forEach(inp=>inp.onchange=()=>{const [k,ix]=inp.dataset.pe.split("|");S.pe[pk][k][+ix]=inp.value===""?(k==="cv"?0:null):n(inp.value);touch();render();});
-  $("esIni").onchange=e=>{S.esInicial=n(e.target.value);touch();render();};
   chart("chPE",{type:"bar",data:{labels:MES3,datasets:[{type:"line",label:"Punto de equilibrio (pax)",data:eq.pePax.map(v=>v||null),borderColor:"#c2410c",backgroundColor:"#c2410c",borderDash:[5,4],tension:.2},{label:"Pasajeros reales",data:eq.pax,backgroundColor:eq.pax.map((v,k)=>eq.pePax[k]&&v>=eq.pePax[k]?pal[2]:pal[5])}]},options:{scales:{y:{grid:{color:"#eef1f6"}},x:{grid:{display:false}}}}});
 };
 
@@ -1240,7 +1478,7 @@ RENDER.pasajeros=function(){
     return `<tr class="row-${uu==="Icebar"?"bc":uu==="Fly Park"?"ar":""}"><td><b>${uu}</b></td><td class="n">${num(a)}</td><td class="n">${num(b)}</td><td class="n">${varTag(varPct(a,b))}</td><td class="n">${num(c)}</td><td class="n">${num(d)}</td><td class="n">${varTag(varPct(c,d))}</td><td class="n calc">${uu==="PN Iguazú"?"":pn?pct(a/pn,2):"sin dato PN"}</td><td class="n calc">${uu==="PN Iguazú"?"":pnAll()?pct(c/pnA,2):"faltan meses PN"}</td></tr>`;}).join("");
   $("pg-pasajeros").innerHTML=`
   <div class="page-head"><div><h2>Pasajeros</h2><p>Evolución histórica por unidad. Los meses del año en curso sin dato cargado se completan solos desde el Diario (marcados con ᵃ en Registros).</p></div>
-    <div class="toolbar"><div class="seg">${["Icebar","Fly Park","PN Iguazú"].map(x=>`<button class="${x==="Icebar"?"bc":x==="Fly Park"?"ar":""} ${u===x?"on":""}" data-u="${x}">${x}</button>`).join("")}</div><button class="btn ghost sm" onclick="openReg('pasajeros')">Editar histórico</button></div></div>
+    <div class="toolbar"><div class="seg">${["Icebar","Fly Park","PN Iguazú"].map(x=>`<button class="${x==="Icebar"?"bc":x==="Fly Park"?"ar":""} ${u===x?"on":""}" data-u="${x}">${x}</button>`).join("")}</div><button class="btn ghost sm" onclick="document.getElementById('pxReg').scrollIntoView({behavior:'smooth'})">Editar histórico</button></div></div>
   <div class="card mix"><h3>Resumen del cierre · ${MESES[m-1]} ${y}</h3>
     <div class="tbl-wrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>Unidad</th><th class="n">Mes actual</th><th class="n">Mismo mes año ant.</th><th class="n">Var.</th><th class="n">Acum. ene–${MES3[m-1]}</th><th class="n">Acum. año ant.</th><th class="n">Var.</th><th class="n calc">% captación mes</th><th class="n calc">% captación acum.</th></tr></thead><tbody>${resumen}</tbody></table></div>
     <p class="note" style="margin-top:10px">La captación acumulada solo se calcula cuando están cargados todos los meses del Parque Nacional de enero al mes del cierre (Registros → Pasajeros o la carga diaria del PN en Inicio).</p></div>
@@ -1255,60 +1493,61 @@ RENDER.pasajeros=function(){
     <div class="tbl-wrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>Unidad</th>${MES3.map((x,k)=>`<th class="n ${k===m-1?"sel":""}">${x}</th>`).join("")}</tr></thead><tbody>
     <tr><td>Visitantes PN Iguazú</td>${MES3.map((_,k)=>`<td class="n">${num(E.pasajerosMes(S,"PN Iguazú",y,k+1))||"·"}</td>`).join("")}</tr>
     ${[["Icebar / PN","Icebar","bc"],["Fly Park / PN","Fly Park","ar"]].map(([l,uu,c])=>`<tr class="row-${c}"><td>${l}</td>${MES3.map((_,k)=>{const pn=E.pasajerosMes(S,"PN Iguazú",y,k+1),a=E.pasajerosMes(S,uu,y,k+1);return `<td class="n" style="color:var(--${c}-700);font-weight:650">${pn&&a?pct(a/pn,2):"·"}</td>`;}).join("")}</tr>`).join("")}
-    </tbody></table></div></div>`;
+    </tbody></table></div></div>
+  <div id="pxReg" style="margin-top:16px"></div>`;
   $("pg-pasajeros").querySelectorAll("[data-u]").forEach(b=>b.onclick=()=>{PX.u=b.dataset.u;render();});
   $("pxVar").onchange=e=>{PX.var=e.target.checked;render();};
   const pal=u==="Fly Park"?ARP:u==="Icebar"?BCP:["#334155","#64748b"];
   const prevYears=years.filter(yy=>yy<y&&MES3.some((_,k)=>val(yy,k+1)));
   const avg=MES3.map((_,k)=>{const l=prevYears.map(yy=>val(yy,k+1)).filter(v=>v>0);return l.length?l.reduce((a,v)=>a+v,0)/l.length:null;});
   chart("chPx",{type:"line",data:{labels:MES3,datasets:[{label:String(y),data:MES3.map((_,k)=>val(y,k+1)||null),borderColor:pal[1],backgroundColor:pal[1],tension:.3,borderWidth:3},{label:String(y-1),data:MES3.map((_,k)=>val(y-1,k+1)||null),borderColor:pal[4]||"#94a3b8",backgroundColor:pal[4]||"#94a3b8",tension:.3},{label:"Promedio histórico",data:avg,borderColor:"#94a3b8",borderDash:[5,4],pointRadius:0,tension:.3}]},options:{scales:{y:{grid:{color:"#eef1f6"}},x:{grid:{display:false}}}}});
+  regCard("pxReg","pasajeros");
 };
 
 /* =====================================================================
-   PÁGINA: CONFIGURACIÓN (plan de cuentas, cuentas, unidades, guía, copias)
+   PÁGINA: CONFIGURACIÓN (año, unidades, TC mensual, datos del libro, copias, usuarios)
    ===================================================================== */
 RENDER.config=function(){
-  const imps=[...new Set(S.plan.map(p=>p.imput))];
+  const lb=L.lb(S);
   $("pg-config").innerHTML=`
-  <div class="page-head"><div><h2>Configuración</h2><p>Se completa una vez por año (el TC una vez por mes, en Cambio). Todo el resto del sistema lee de acá.</p></div></div>
-  <div class="card mix"><h3>Cómo se relacionan los datos</h3><p class="sub">Lo que se carga a la izquierda pasa por las reglas del centro y aparece calculado en las páginas de la derecha.</p>
+  <div class="page-head"><div><h2>Configuración</h2><p>Año del cierre, unidades, tipo de cambio de cada mes, copias de seguridad y usuarios. El plan de cuentas, las cuentas y los repartos vienen del Excel del libro de dinero.</p></div></div>
+  <div class="card mix"><h3>Cómo se relacionan los datos</h3><p class="sub">Lo que entra a la izquierda pasa por las reglas del centro y aparece calculado en las páginas de la derecha.</p>
     <div class="flow">
-      <div class="col"><div class="box in"><b>Diario de ventas</b>ventas, tickets, fotos y cobranzas por día y unidad</div><div class="box in"><b>Gastos</b>cada pago: quién paga, desde qué cuenta, imputación y tipo</div><div class="box in"><b>Saldos al cierre</b>saldo de cada cuenta a fin de mes</div><div class="box in"><b>Pendientes</b>cuentas a pagar y a cobrar</div><div class="box in"><b>PN Iguazú · Pasajeros · Caja Bs As · Cotizaciones</b></div></div>
+      <div class="col"><div class="box in"><b>Excel del libro de dinero</b>movimientos de bancos, Mercado Pago y cajas, saldos de extracto o arqueo</div><div class="box in"><b>Excel CxC agencias</b>vouchers, tarifas, retenciones y descuentos</div><div class="box in"><b>Excel socios y sociedades</b>lo que no pasó por un banco o caja</div><div class="box in"><b>Diario de ventas · Pasajeros · PN Iguazú · pendientes manuales</b>se cargan en la página</div></div>
       <div class="arrow">→</div>
-      <div class="col"><div class="box cfg"><b>Unidad → Sociedad</b>Icebar, Fotografía, Monki Bar, Otros BC → Bajo Cero · Fly Park, Otros Arboris → Arboris</div><div class="box cfg"><b>Plan de cuentas</b>Imputación / tipo → % que absorbe Bajo Cero (el resto, Arboris)</div><div class="box cfg"><b>TC promedio del mes (Cambio)</b>pasa USD y R$ a pesos en todos los registros</div><div class="box cfg"><b>Cuentas y cajas</b>definen la moneda de cada saldo</div></div>
+      <div class="col"><div class="box cfg"><b>Plan de cuentas del libro</b>imputación / tipo → si es gasto, a qué cuenta corriente va y si se reparte</div><div class="box cfg"><b>Repartos</b>Expensas, EMSA y otros gastos compartidos</div><div class="box cfg"><b>TC de cada mes</b>pasa USD y R$ a pesos cuando la fila no trae tipo de cambio</div><div class="box cfg"><b>Unidad → sociedad</b>Icebar, Monki Bar, Fotografía → BC · Fly Park → Arboris</div></div>
       <div class="arrow">→</div>
-      <div class="col"><div class="box out"><b>Inicio</b>saldos, pendientes, cómo viene el mes, pasajeros, fotos, captación PN</div><div class="box out"><b>Estado</b>resumen, reparto por sociedad, medios de pago, análisis por cuenta</div><div class="box out"><b>Resultados</b>resultado mensual, punto de equilibrio, unidades, entre sociedades</div><div class="box out"><b>Pasajeros</b>evolución histórica y captación</div></div>
-    </div>
-    <div class="grid g2" style="margin-top:14px"><div class="note"><b>Cómo se lee el reparto</b><br>• 100% / 0%: el gasto es propio de una sociedad (operativo de cada unidad).<br>• Gastos compartidos (por ej. Expensas): se reparten según el % cargado en el plan de cuentas.<br>• «Paga»: lo absorbe 100% la sociedad que hace el pago (gastos bancarios).<br>• Un gasto puntual que no siga la regla se corrige con «% BC manual».</div>
-      <div class="note green"><b>Lo que no es gasto</b><br>• Entre sociedades: transferencias o préstamos entre BC y Arboris → alimentan la cuenta entre sociedades.<br>• Otras cuentas del grupo: pagos hechos a cuenta de otras empresas o cajas del grupo, a rendir.<br>• Cta. cte. socios: pagos por cuenta de un socio; no entran en el resultado.<br>• Inversiones y mejoras: se restan aparte del resultado.</div></div></div>
+      <div class="col"><div class="box out"><b>Inicio · Ventas · Gastos</b>saldos de cajas, ingresos, pagos por imputación</div><div class="box out"><b>Cuentas a cobrar y pagar</b>agencias, socios, entre sociedades, manuales</div><div class="box out"><b>Resultados</b>resultado mensual, punto de equilibrio, unidades</div><div class="box out"><b>Pasajeros</b>evolución histórica y captación</div></div>
+    </div></div>
   <div class="grid g3" style="margin-top:16px">
     <div class="card"><h3>Año del cierre</h3><p class="sub">Todos los cálculos filtran por este año.</p><input class="in num" id="cfYear" type="number" value="${S.year}" style="max-width:140px">
-      <h3 style="margin-top:18px">Unidades de negocio</h3><p class="sub">Cada unidad pertenece a una sociedad.</p>
-      <div class="list">${S.units.map((u,k)=>`<div class="it"><span class="k">${esc(u.unidad)}</span><select class="in" data-unit="${k}" style="max-width:150px">${socOpt().map(s=>`<option ${s===u.soc?"selected":""}>${s}</option>`).join("")}</select></div>`).join("")}</div>
+      <h3 style="margin-top:18px">Unidades del diario de ventas</h3><p class="sub">Cada unidad pertenece a una sociedad (para tickets, fotos y pasajeros).</p>
+      <div class="list">${S.units.map((u,k)=>`<div class="it"><span class="k">${esc(u.unidad)}</span><select class="in" data-unit="${k}" style="max-width:150px">${socOpt().map(s=>`<option ${s===u.soc?"selected":""}>${s}</option>`).join("")}</select></div>`).join("")||'<div class="empty">Se toman del libro de dinero.</div>'}</div>
       <button class="btn ghost sm" id="addUnit" style="margin-top:8px">＋ Unidad</button></div>
-    <div class="card"><h3>Cuentas y cajas</h3><p class="sub">La moneda define cómo se pasa el saldo a USD.</p>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Sociedad</th><th>Cuenta</th><th>Moneda</th><th></th></tr></thead><tbody>
-      ${S.cuentas.map((c,k)=>`<tr class="row-${socCls(c.soc)}"><td>${pillSoc(c.soc)}</td><td>${ctaName(c.cuenta)}</td><td><select class="in" data-cm="${k}" style="width:80px">${["$","USD","R$"].map(x=>`<option ${x===c.moneda?"selected":""}>${x}</option>`).join("")}</select></td><td><button class="btn danger sm" data-cdel="${k}">✕</button></td></tr>`).join("")}</tbody></table></div>
-      <button class="btn ghost sm" id="addCta" style="margin-top:8px">＋ Cuenta</button></div>
+    <div class="card"><h3>Tipo de cambio de cada mes · ${S.year}</h3><p class="sub">Pesos por dólar y por real. Se usa cuando un movimiento en USD o R$ no trae su tipo de cambio, y para pasar saldos y resultados a dólares. En Inicio podés copiar los promedios del blue y del real.</p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Mes</th><th class="n">$ por US$</th><th class="n">$ por R$</th></tr></thead><tbody>
+      ${MESES.map((mm,i)=>`<tr class="${i+1===MON()?"res":""}"><td>${mm}</td><td class="n"><input class="cell" type="number" step="any" data-tc="${i}|usd" value="${S.tc[i]?.usd??""}"></td><td class="n"><input class="cell" type="number" step="any" data-tc="${i}|brl" value="${S.tc[i]?.brl??""}"></td></tr>`).join("")}</tbody></table></div></div>
     <div class="card"><h3>Datos y copias de seguridad</h3><p class="sub">Los datos están en la base compartida (Supabase) y solo los ven los usuarios habilitados. Cada guardado queda en el historial de versiones y, si configuraste la copia automática, se guarda una copia diaria en tu Google Drive privado.</p>
       <div class="toolbar" style="flex-direction:column;align-items:stretch">
         <button class="btn" id="bkDown">⬇ Descargar copia completa (.json)</button>
         <button class="btn ghost" id="bkXls">⬇ Exportar todo a Excel</button>
-        ${isAdmin()?'<button class="btn ghost" id="bkImp">⬆ Importar planilla «Cierres Element Park»</button><button class="btn ghost" id="bkUp">⬆ Restaurar desde copia (.json)</button>':'<p class="muted" style="font-size:12.5px">Importar y restaurar está reservado a la administración.</p>'}</div></div>
+        ${isAdmin()?'<button class="btn ghost" id="bkImp">⬆ Importar planilla «Cierres Element Park» (diario, pasajeros, TC)</button><button class="btn ghost" id="bkUp">⬆ Restaurar desde copia (.json)</button>':'<p class="muted" style="font-size:12.5px">Importar la planilla vieja y restaurar está reservado a la administración.</p>'}</div></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="split"><div><h3>Plan de cuentas · imputación / tipo y reparto entre sociedades</h3><p class="sub" style="margin:2px 0 0">% Bajo Cero entre 0 y 100, o «Paga». El % Arboris es automático.</p></div><button class="btn ghost sm" id="addPlan">＋ Tipo</button></div>
-    <div class="tbl-wrap tall" style="margin-top:10px"><table class="tbl"><thead><tr><th>Imputación</th><th>Tipo</th><th class="n">% Bajo Cero</th><th class="n calc">% Arboris</th><th class="calc">Clave</th><th class="n calc">Usos</th><th></th></tr></thead><tbody>
-    ${S.plan.map((p,k)=>{const usos=S.gastos.filter(g=>g.imput===p.imput&&g.tipo===p.tipo).length;return `<tr class="${NO_GASTO.includes(p.imput)?"":""}"><td>${esc(p.imput)}</td><td>${esc(p.tipo)}</td><td class="n"><input class="cell" style="width:80px" data-pp="${k}" value="${typeof p.pct==="number"?Math.round(p.pct*1000)/10:esc(p.pct)}"></td><td class="n calc">${typeof p.pct==="number"?Math.round((1-p.pct)*1000)/10+" %":"Paga"}</td><td class="calc muted">${esc(p.imput+" / "+p.tipo)}</td><td class="n calc">${usos}</td><td>${usos?"":`<button class="btn danger sm" data-pdel="${k}">✕</button>`}</td></tr>`;}).join("")}</tbody></table></div></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Plan de cuentas del libro</h3><p class="sub">Viene del Excel (hoja plan_de_cuentas). Para cambiarlo, cambialo en el Excel y volvé a subirlo.</p>
+      <div class="tbl-wrap tall"><table class="tbl"><thead><tr><th>Imputación</th><th>Tipo</th><th>Aplica a</th><th>Destino</th><th>Auxiliar</th><th>Reparto</th><th class="calc">¿Gasto?</th></tr></thead><tbody>
+      ${lb.cfg.plan.map(p=>`<tr><td>${esc(p.imput)}</td><td>${esc(p.tipo)}</td><td>${esc(p.aplica)}</td><td>${esc(p.destino)}</td><td>${esc(p.auxTipo||"")}${p.auxOblig==="sí"?' <span class="pill">obligatorio</span>':""}</td><td>${esc(p.reparto||"")}</td><td class="calc">${NO_RES.includes(p.destino)?'<span class="pill">no</span>':'<span class="pill ok">sí</span>'}</td></tr>`).join("")||'<tr><td colspan="7" class="empty">Todavía no se cargó el Excel.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h3>Cuentas, cajas y repartos del libro</h3><p class="sub">Vienen del Excel (hojas cuentas y repartos).</p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cuenta</th><th>Nombre</th><th>Sociedad</th><th>Tipo</th><th>Moneda</th></tr></thead><tbody>
+      ${lb.cfg.cuentas.map(c=>`<tr class="row-${socCls(c.soc)}"><td>${esc(c.cuenta)}</td><td>${esc(c.nombre||"")}</td><td>${pillSoc(c.soc)}</td><td>${esc(c.tipo||"")}</td><td>${esc(c.moneda)}</td></tr>`).join("")||'<tr><td colspan="5" class="empty">Todavía no se cargó el Excel.</td></tr>'}</tbody></table></div>
+      <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Reparto</th><th class="n">Bajo Cero</th><th class="n">Arboris</th></tr></thead><tbody>
+      ${lb.cfg.repartos.map(r=>`<tr><td>${esc(r.reparto)}</td><td class="n">${pct(r.bc,0)}</td><td class="n">${pct(r.ar,0)}</td></tr>`).join("")||'<tr><td colspan="3" class="empty">Sin repartos.</td></tr>'}</tbody></table></div></div>
+  </div>
   ${isAdmin()?`<div class="card mix" style="margin-top:16px" id="usrCard"></div><div class="card" style="margin-top:16px" id="histCard"></div>`:""}`;
   $("cfYear").onchange=e=>{S.year=Math.round(n(e.target.value))||S.year;$("gYear").textContent=S.year;touch();render();};
   $("pg-config").querySelectorAll("[data-unit]").forEach(s=>s.onchange=()=>{S.units[+s.dataset.unit].soc=s.value;touch();});
   $("addUnit").onclick=()=>{const u=prompt("Nombre de la nueva unidad de negocio:");if(!u?.trim())return;const s=prompt("¿Sociedad? Escribí BC o Arboris","BC");S.units.push({unidad:u.trim(),soc:/arb/i.test(s||"")?SOC_AR:SOC_BC});touch();render();};
-  $("pg-config").querySelectorAll("[data-cm]").forEach(s=>s.onchange=()=>{S.cuentas[+s.dataset.cm].moneda=s.value;touch();});
-  $("pg-config").querySelectorAll("[data-cdel]").forEach(b=>b.onclick=()=>{const c=S.cuentas[+b.dataset.cdel];if(S.saldos.some(x=>x.soc===c.soc&&x.cuenta===c.cuenta)&&!confirm("Esta cuenta tiene saldos cargados. ¿Eliminarla igual?"))return;S.cuentas.splice(+b.dataset.cdel,1);touch();render();});
-  $("addCta").onclick=()=>{const s=prompt("¿Sociedad? Escribí BC o Arboris","BC");if(s===null)return;const c=prompt("Nombre de la cuenta / caja:");if(!c?.trim())return;const mo=prompt("Moneda ($, USD o R$):","$");S.cuentas.push({soc:/arb/i.test(s)?SOC_AR:SOC_BC,cuenta:c.trim(),moneda:["$","USD","R$"].includes(mo)?mo:"$"});touch();render();};
-  $("pg-config").querySelectorAll("[data-pp]").forEach(inp=>inp.onchange=()=>{const v=inp.value.trim();S.plan[+inp.dataset.pp].pct=/^paga$/i.test(v)?"Paga":Math.min(1,Math.max(0,n(v)/100));touch();render();});
-  $("pg-config").querySelectorAll("[data-pdel]").forEach(b=>b.onclick=()=>{S.plan.splice(+b.dataset.pdel,1);touch();render();});
-  $("addPlan").onclick=()=>{const i=prompt("Imputación (existente o nueva):\n"+imps.join(" · "));if(!i?.trim())return;const t=prompt("Tipo:");if(!t?.trim())return;if(E.planDe(S,i.trim(),t.trim())){alert("Ya existe.");return;}const p=prompt("% Bajo Cero (0 a 100) o «Paga»:","100");S.plan.push({imput:i.trim(),tipo:t.trim(),pct:/paga/i.test(p||"")?"Paga":Math.min(1,Math.max(0,n(p)/100))});touch();render();};
+  $("pg-config").querySelectorAll("[data-tc]").forEach(inp=>inp.onchange=()=>{const [i,k]=inp.dataset.tc.split("|");S.tc[+i]=S.tc[+i]||{};S.tc[+i][k]=inp.value===""?null:n(inp.value);touch();});
   $("bkDown").onclick=()=>download(new Blob([JSON.stringify({app:"Element Park",exportado:new Date().toISOString(),data:S},null,1)],{type:"application/json"}),`element-park_copia_${todayISO()}.json`);
   $("bkXls").onclick=exportExcel;if($("bkUp"))$("bkUp").onclick=()=>$("fileJson").click();if($("bkImp"))$("bkImp").onclick=()=>$("fileXlsx").click();
   if(isAdmin()){renderUsuarios();renderHistorial();}
@@ -1440,9 +1679,6 @@ function exportExcel(){
   const hdr=(map,calc,labels)=>{const all={...map,...calc};const max=Math.max(...Object.keys(all).map(l=>XLSX.utils.decode_col(l)));const row=Array(max+1).fill(null);Object.keys(all).forEach(l=>row[XLSX.utils.decode_col(l)]=labels[l]||l);return row;};
   const DL={A:"Fecha",B:"Unidad",C:"Sociedad",D:"Detalle",E:"May",F:"Men",G:"Agencia May",H:"Agencia Men",I:"Tarifa esp. 20-40",J:"Tarifa esp. +41",K:"Atractivo May",L:"Atractivo Men",M:"Voucher",N:"TOTAL TICKETS",O:"Men free",P:"Liberados",Q:"Tickets web (cant.)",R:"Fotos impresas",S:"Fotos digitales",T:"Comensales",U:"Efectivo $",V:"Efectivo R$",W:"Efectivo USD",X:"Tarjeta $",Y:"Página web $",Z:"TOTAL INGRESOS $",AA:"Dif. caja $",AB:"Mes",AC:"Año"};
   put("Diario","DIARIO DE VENTAS — una fila por día y por unidad",hdr(DIARIO_COLS,{C:1,N:1,Z:1,AB:1,AC:1},DL),S.diario.map(r=>{const c=E.diario(S,r);return toCols(DIARIO_COLS,r,{C:c.soc,N:c.tickets,Z:c.ingresos,AB:c.mes,AC:c.anio});}));
-  const GL={A:"Fecha",B:"Nº pedido (WhatsApp)",C:"Paga",D:"Cuenta / caja",E:"Imputación",F:"Tipo",G:"Proveedor / detalle",H:"Moneda",I:"Monto",J:"Monto en $",K:"% BC manual (opcional)",L:"% Bajo Cero aplicado",M:"Importe BAJO CERO $",N:"Importe ARBORIS $",O:"Mes",P:"Año",Q:"Control"};
-  put("Gastos","GASTOS — una fila por pago",hdr(GASTOS_COLS,{J:1,L:1,M:1,N:1,O:1,P:1,Q:1},GL),S.gastos.map(r=>{const c=E.gasto(S,r);return toCols(GASTOS_COLS,r,{J:c.ars,L:c.pct,M:c.bc,N:c.ar,O:c.mes,P:c.anio,Q:c.control});}));
-  put("Saldos","SALDOS AL CIERRE",hdr(SALDOS_COLS,{D:1,F:1,G:1},{A:"Fecha de cierre",B:"Sociedad",C:"Cuenta / caja",D:"Moneda",E:"Saldo",F:"Saldo en USD",G:"Mes"}),S.saldos.map(r=>{const c=E.saldo(S,r);return toCols(SALDOS_COLS,r,{D:c.moneda,F:c.usd,G:c.mes});}));
   put("Pendientes","CUENTAS A PAGAR Y A COBRAR",hdr(PEND_COLS,{I:1},{A:"Tipo",B:"Sociedad",C:"Fecha vto.",D:"Contraparte",E:"Detalle",F:"Categoría",G:"Moneda",H:"Monto",I:"Monto en $",J:"Estado",K:"Fecha cancelación"}),S.pendientes.map(r=>toCols(PEND_COLS,r,{I:E.pendiente(S,r).ars})));
   const pxRows=[...S.pasajeros].sort((a,b)=>a.unidad.localeCompare(b.unidad)||a.anio-b.anio).map(p=>[p.unidad,p.anio,...MESES.map((_,i)=>typeof p.m?.[i]==="number"?p.m[i]:null),MESES.reduce((a,_,i)=>a+E.pasajerosMes(S,p.unidad,p.anio,i+1),0)]);
   put("Pasajeros","EVOLUCIÓN DE PASAJEROS",["Unidad","Año",...MES3,"Total"],pxRows,14);
@@ -1453,7 +1689,11 @@ function exportExcel(){
   XLSX.utils.sheet_add_aoa(wsC,[["PUNTO DE EQUILIBRIO",...MES3],["BC precio",...S.pe.bc.precio],["BC costo variable",...S.pe.bc.cv],["Arboris precio",...S.pe.ar.precio],["Arboris costo variable",...S.pe.ar.cv]],{origin:"T6"});
   XLSX.utils.book_append_sheet(wb,wsC,"Config");
   [[SOC_BC,"Resultado BC"],[SOC_AR,"Resultado Arboris"]].forEach(([soc,name])=>{const R=RES(soc);const aoa=[["RESULTADO DE GESTIÓN — "+soc.toUpperCase()+" S.R.L."],[],["Concepto",...MESES,"Año"]];R.rows.forEach(r=>aoa.push([(r.kind==="sub"?"   ":"")+r.label,...(r.vals||[]),r.vals?(r.kind==="acc"||r.kind==="accusd"?r.vals[11]:r.kind==="tc"?null:r.vals.reduce((a,x)=>a+x,0)):null]));XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),name);});
-  const es=ES();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["CUENTA ENTRE SOCIEDADES"],[],["Concepto",...MESES],[],[],["Saldo inicial del año (en $)",n(S.esInicial)],[],["(+) Gastos pagados por BC que le corresponden a Arboris",...es.a],["(−) Gastos pagados por Arboris que le corresponden a BC",...es.b],["(+) Transferencias de BC a Arboris",...es.c],["(−) Transferencias de Arboris a BC",...es.d],["Movimiento neto",...es.neto],[],["Saldo al cierre",...es.saldo],["Quién le debe a quién",...es.quien]]),"Entre sociedades");
+  const es=ES();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["CUENTA ENTRE SOCIEDADES (positivo = Arboris le debe a BC)"],[],["Concepto",...MESES],["Saldo inicial del año (en $)",n(S.esInicial)],["Gastos compartidos que pagó una por las dos",...es.comp],["Gastos o cobros por la cuenta de la otra",...es.cruz],["Préstamos y devoluciones",...es.prest],["Movimiento neto",...es.neto],["Saldo al cierre",...es.saldo],["Quién le debe a quién",...es.quien]]),"Entre sociedades");
+  const lbm=L.lb(S).movs.map(r=>[r,L.mov(S,r)]).sort((a,b)=>String(a[0].fecha).localeCompare(String(b[0].fecha)));
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["fecha","cuenta","tipo","concepto","sociedad","unidad","imputacion","tipo_imputacion","auxiliar","referencia","importe","tipo_cambio","comprobante","id_transf.","moneda","sociedad de la cuenta","importe ARS","neto ARS ±","destino","parte Bajo Cero","parte Arboris","deuda entre sociedades","control","aviso"],...lbm.map(([r,c])=>[r.fecha,r.cuenta,r.tipo,r.concepto||null,r.soc,r.unidad||null,r.imput,r.timp,r.aux||null,r.ref||null,n(r.importe),r.tc??null,r.comp||null,r.idt||null,c.moneda,c.socCta,c.ars,c.neto,c.destino,c.bc,c.ar,c.X,c.control,c.aviso||null])]),"Libro movimientos");
+  const cxE=CXC(CORTE());XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Corte",CORTE()],[],["liquidacion","agencia","mes","moneda","pax","importe","vencimiento","cancelado","saldo","dias_vencido","estado"],...cxE.liqs.map(l=>[l.liq,l.agencia,l.mes,l.moneda,l.pax,l.importe,l.vto,l.cancelado,l.saldo,l.dias,l.estado])]),"CxC liquidaciones");
+  const soE=SOCIOS(CORTE());XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Corte",CORTE(),"Positivo = nos debe"],[],["contraparte","tipo","con Bajo Cero","con Arboris","del libro","a mano"],...soE.rows.map(r=>[r.nombre,r.tipo,r.bc,r.ar,r.libro,r.mano])]),"Socios saldos");
   const simple=(name,head,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([head,...rows]),name);
   simple("PN Iguazu diario",["Fecha","Visitantes PN","Nota"],S.pnDiario.map(r=>[r.fecha,r.pax,r.nota||null]));
   simple("Caja Buenos Aires",["Fecha","Sociedad","Tipo","Comprobante","Proveedor / cliente","Moneda","Neto","Alicuota","IVA","Total","Total $","Detalle"],S.cajaBA.map(r=>{const c=calcBA(r);return [r.fecha,r.soc,r.tipo,r.comprobante||null,r.contraparte||null,r.moneda,n(r.neto),r.alic??null,c.iva,c.total,c.ars,r.detalle||null];}));
