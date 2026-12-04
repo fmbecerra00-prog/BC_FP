@@ -1864,18 +1864,26 @@ async function cargarPL(unidad,f){
   alert(`${unidad}: se cargó «${f.name}» (${Object.keys(hojas).length} hojas).`+(r.dias.length?`\nPara Pág Web se leyeron ${r.dias.length} días.`:"\nNo encontré entradas web por día (para Liquidación Pág Web)."));
 }
 /* Busca en el P&L la fila cuyo nombre coincide y toma el valor del mes de cierre (o el total, o el último número de la fila) */
-function plBuscar(u,rx,no,todas){
+function plBuscar(u,rx,no,todas,mon){
   const p=PLX()[u];if(!p)return todas?[]:null;const m=MON(),out=[];
+  const isUsd=v=>typeof v==="string"&&/^\s*(usd|u\$s|us\$)\s*$/i.test(v),isPes=v=>typeof v==="string"&&/^\s*\$\s*$/.test(v);
+  const nv=v=>{if(typeof v==="number")return v;if(typeof v==="string"&&/^\s*-?\$?\s*\d{1,3}(\.\d{3})*(,\d+)?\s*$|^\s*-?\d+(,\d+)?\s*$/.test(v))return parseFloat(v.replace(/[\s$.]/g,"").replace(",","."));return null;};
   for(const [sn,A] of Object.entries(p.hojas)){
     let colMes=-1,colTot=-1;
-    for(let h=0;h<Math.min(A.length,30);h++){const row=A[h]||[];const ms=row.map((v,i)=>{if(typeof v==="number"&&v>30000&&v<80000){const d=parseD(xdate(v));return d?[i,d.m,d.y]:null;}const t=sinTilde(v??"").trim();const k=(t.match(RX_MESES)||[])[1];return k?[i,MES_IDX[k],null]:null;}).filter(Boolean);
+    for(let h=0;h<Math.min(A.length,30);h++){const row=A[h]||[];const ms=row.map((v,i)=>{if(typeof v==="number"&&v>30000&&v<80000){const d=parseD(xdate(v));return d?[i,d.m,d.y]:null;}const t=sinTilde(v??"").trim();const k=(t.match(RX_MESES)||[])[1];return k&&t.length<=10?[i,MES_IDX[k],null]:null;}).filter(Boolean);
       if(ms.length>=3){const x=ms.find(([,mm,yy])=>mm===m&&(!yy||yy===YR()));colMes=x?x[0]:-1;colTot=row.findIndex(v=>/^total/.test(sinTilde(v??"").trim()));break;}}
-    for(let r=0;r<A.length;r++){const row=A[r]||[];const li=row.findIndex(v=>typeof v==="string"&&v.trim());if(li<0||li>3)continue;const lab=sinTilde(row[li]).trim();
-      if(!rx.test(lab)||(no&&no.test(lab)))continue;
-      let c=-1;if(colMes>=0&&typeof row[colMes]==="number")c=colMes;else if(colTot>=0&&typeof row[colTot]==="number")c=colTot;else{for(let i=row.length-1;i>li;i--)if(typeof row[i]==="number"){c=i;break;}}
-      if(c<0)continue;
-      const res={v:row[c],label:String(row[li]).trim(),src:`${sn} · fila ${r+1}${c===colMes?" · "+MESES[m-1]:c===colTot?" · total":""}`};
-      if(!todas)return res;out.push(res);}
+    for(let r=0;r<A.length;r++){const row=A[r]||[];
+      for(let li=0;li<row.length;li++){const raw=row[li];if(typeof raw!=="string"||!raw.trim())continue;const lab=sinTilde(raw).replace(/\s+/g," ").trim();
+        if(!rx.test(lab)||(no&&no.test(lab)))continue;
+        let fila=row,rr=r,c=-1;
+        if(colMes>li&&nv(row[colMes])!==null)c=colMes;else if(colTot>li&&nv(row[colTot])!==null)c=colTot;
+        else for(let i=li+1;i<=li+8&&i<row.length;i++){if(nv(row[i])!==null){c=i;break;}if(typeof row[i]==="string"&&row[i].trim()&&!isUsd(row[i])&&!isPes(row[i])&&!/^\(\*\)$/.test(row[i].trim()))break;}
+        if(c<0&&A[r+1]&&!(row.slice(li+1,li+9).some(v=>typeof v==="string"&&v.trim()))){const nx=A[r+1];for(let i=Math.max(0,li-2);i<=li+8&&i<nx.length;i++)if(nv(nx[i])!==null){c=i;fila=nx;rr=r+1;}}
+        if(c<0)continue;
+        const seg=fila.slice(Math.max(0,fila===row?li+1:li-2),c);const hasU=seg.some(isUsd),hasP=seg.some(isPes);
+        if(mon==="usd"&&!hasU)continue;if(mon==="ars"&&hasU)continue;if(mon==="pesos"&&!hasP)continue;if(mon==="cant"&&(hasP||hasU))continue;
+        const res={v:nv(fila[c]),label:raw.trim(),src:`${sn} · fila ${rr+1}${c===colMes?" · "+MESES[m-1]:c===colTot?" · total":""}`};
+        if(!todas)return res;out.push(res);}}
   }
   return todas?out:null;
 }
@@ -1890,52 +1898,66 @@ function seccionPL(u,titulo,cls,items){
 }
 function renderPLVentas(){
   const m=MON(),tcU=E.tcUsd(S,m),tcB=E.tcBrl(S,m);
-  const V=(u,rx,no)=>plBuscar(u,rx,no)||{};
+  const V=(u,rx,no,mon)=>plBuscar(u,rx,no,false,mon)||{};
   const usdF=v=>(v<0?"−":"")+"US$ "+nf2.format(Math.abs(v)),$F=v=>money(v),numF=v=>num(v),pctF=v=>pct(v);
   const it=(l,r,fmt,extra)=>({l,v:r?r.v:null,src:r&&r.src,fmt,...(extra||{})});
   const cal=(l,v,fmt,nota)=>({l,v,calc:true,fmt,nota});
-  /* FOTOS */
-  const fFotos=V("Fotografía",/total (de )?fotos|fotos (totales|vendidas)|cantidad de fotos/,/\$|precio|costo|promedio|%/);
-  let fPax=V("Fotografía",/total (de )?pasajeros|pasajeros|^pax/,/promedio|%/);
-  const paxIce=fPax.v!==undefined?null:(V("Icebar",/total (de )?tickets|tickets totales|total (de )?entradas|cantidad de tickets|total (de )?pasajeros/,/\$|neto|bruto|promedio/).v??E.diarioSum(S,"Icebar",m,"pax"));
-  const fB=V("Fotografía",RXB),fN=V("Fotografía",RXN);
-  const netos=plBuscar("Fotografía",/neto/,/total|promedio|%/,true).slice(0,3);
-  const fImp=V("Fotografía",/fotos? impres|impresas/,/\$|precio|costo/);
-  const fPrecio=V("Fotografía",/precio.*foto|precio por foto/);
-  const costoFoto=tcB?900*tcB/400:null;
+  /* FOTOS · filas del P&L: «Total Fotos», «Total Fotos + Cortesías», «Total Ingreso por Tickets», «Total Ingresos» ($ y cantidad),
+     «Costo insumos y comis», «Ribbon», «Sobre», «Neto fotografia», «Neto prom. Por foto», «Neto prom. USD», «Promedio»,
+     «Ingresos NETO por Período», «COSTO IMPRESA», «COSTO DIGITAL» */
+  const F=(rx,no,mon)=>V("Fotografía",rx,no,mon);
+  const fFotos=F(/^total (de )?fotos$/),fCort=F(/^total (de )?fotos \+ cortesias/);
+  const fPax=F(/^total ingresos$|^total (de )?pasajeros$/,null,"cant");
+  const paxIce=fPax.v!==undefined?null:(V("Icebar",/^total (de )?tickets?$|total (de )?pasajeros/,/\$|neto|bruto|promedio|liberad|ingreso/).v??E.diarioSum(S,"Icebar",m,"pax"));
   const fotos=fFotos.v,pax=fPax.v??paxIce;
+  const fProm=F(/^promedio$/,null,"cant");
+  const fNeto=F(/^neto fotografia/),fNetoProm=F(/^neto prom\.? por foto/,null,"ars"),fNetoUsd=F(/^neto prom\.? usd|^neto prom/,null,"usd");
+  const fIT=F(/^total (de )?ingresos? por tickets?|^total (de )?ingresos? por fotos?/),fB=F(/^total ingresos$/,null,"pesos"),fNP=F(/^ingresos neto por periodo|^total ingreso neto/);
+  const fCI=F(/^costo impresa/),fCD=F(/^costo digital/),fIns=F(/^costo insumos/),fRib=F(/^ribbon/),fSob=F(/^sobre$/);
+  const costoFoto=tcB?900*tcB/400:null;
   const secF=seccionPL("Fotografía","P&L FOTOS","bc",[
-    it("Total fotos",fFotos,numF),
-    fPax.v!==undefined?it("Total pasajeros",fPax,numF):cal("Total pasajeros",paxIce,numF,"Pasajeros del bar de hielo (P&L Icebar o diario)"),
-    cal("Personas del bar de hielo que se llevaron foto",fotos&&pax?fotos/pax:null,pctF,"Total fotos ÷ total pasajeros"),
-    ...netos.map(r=>it(r.label,r,$F)),
-    it("Total ingreso bruto",fB,$F),it("Total ingreso neto",fN,$F),
-    fPrecio.v!==undefined?it("Precio por foto",fPrecio,$F):cal("Precio promedio por foto",fB.v&&fotos?fB.v/fotos:null,$F,"Ingreso bruto ÷ total fotos"),
-    cal("Costo ribbon / papel fotográfico por foto",costoFoto,$F,`900 R$ × TC real del mes (${tcB?fx2(tcB):"sin TC"}) ÷ 400 fotos`),
-    cal("Costo de las fotos impresas",costoFoto&&fImp.v?costoFoto*fImp.v:null,$F,fImp.v?`${num(fImp.v)} impresas × costo por foto`:"Falta la cantidad de fotos impresas en el P&L")]);
-  /* ICEBAR */
-  const iT=V("Icebar",/total (de )?tickets|tickets totales|total (de )?entradas|cantidad de tickets/,/\$|neto|bruto|promedio/),iB=V("Icebar",RXB),iN=V("Icebar",/neto.*tickets?|tickets?.*neto|total neto|ingresos? netos?/,/promedio/);
-  const packs=plBuscar("Icebar",/pack/,null,true);
-  const secI=seccionPL("Icebar","P&L ICEBAR","bc",[
-    it("Total de tickets",iT,numF),it("Total bruto de ingresos",iB,$F),it("Total neto de tickets",iN,$F),
-    cal("Neto promedio por ticket",iN.v&&iT.v?iN.v/iT.v:null,$F,"Neto ÷ tickets"),cal("Neto promedio por ticket en dólares",iN.v&&iT.v&&tcU?iN.v/iT.v/tcU:null,usdF,`TC del mes ${tcU?fx2(tcU):"sin cargar"}`),
-    ...(packs.length?packs.map(r=>it("Consumo promedio · "+r.label,r,$F)):[{l:"Consumo promedio por packs",v:null,fmt:$F}])]);
-  /* FLY PARK */
-  const pB=V("Fly Park",RXB),pN=V("Fly Park",RXN),pT=V("Fly Park",/total (de )?tickets|tickets totales|total (de )?entradas|total (de )?pasajeros|cantidad de tickets/,/\$|neto|bruto|promedio/);
-  const pTv=pT.v??E.diarioSum(S,"Fly Park",m,"tickets");
-  const secP=seccionPL("Fly Park","P&L FLY PARK","ar",[
-    it("Total ingreso bruto",pB,$F),it("Total ingreso neto",pN,$F),
-    cal("Neto promedio por ticket",pN.v&&pTv?pN.v/pTv:null,$F,`Neto ÷ ${num(pTv)} tickets${pT.v===undefined?" (del diario)":""}`),cal("Neto promedio por ticket en dólares",pN.v&&pTv&&tcU?pN.v/pTv/tcU:null,usdF,`TC del mes ${tcU?fx2(tcU):"sin cargar"}`)]);
-  /* MONKI BAR */
-  const mB=V("Monki Bar",/total(es)? brutos?|ingresos? brutos?/),mN=V("Monki Bar",/total(es)? netos?|ingresos? netos?/),mC=V("Monki Bar",/cantidad de comensales|comensales|cubiertos/,/promedio|\$/);
-  const mP=V("Monki Bar",/promedio por cubierto/,/usd|u\$s|dolar/),mPU=V("Monki Bar",/promedio por cubierto.*(usd|u\$s|dolar)/);
-  const comens=mC.v??E.diarioSum(S,"Monki Bar",m,"comensales");
-  const prom=mP.v??(mN.v&&comens?mN.v/comens:null);
+    it("Total fotos",fFotos,numF),it("Total fotos + cortesías",fCort,numF),
+    fPax.v!==undefined?it("Total pasajeros",fPax,numF,{nota:"Fila «TOTAL INGRESOS» (cantidad de personas)"}):cal("Total pasajeros",paxIce,numF,"Pasajeros del bar de hielo (P&L Icebar o diario)"),
+    fProm.v!==undefined?it("Personas del bar de hielo que se llevaron foto",fProm,pctF,{nota:"Fila «Promedio»"}):cal("Personas del bar de hielo que se llevaron foto",fotos&&pax?fotos/pax:null,pctF,"Total fotos ÷ total pasajeros"),
+    it("Neto fotografía",fNeto,$F),it("Neto promedio por foto",fNetoProm,$F),it("Neto promedio por foto en dólares",fNetoUsd,usdF),
+    it("Total ingreso por fotos",fIT,$F,{nota:fIT.label?"Fila «"+fIT.label+"»":""}),it("Total ingreso bruto",fB,$F,{nota:"Fila «Total Ingresos» (incluye diferencia de cambio)"}),it("Total ingreso neto",fNP,$F,{nota:fNP.label?"«"+fNP.label+"»":""}),
+    it("Precio por foto impresa",fCI,$F,{nota:"«COSTO IMPRESA»"}),it("Precio por foto digital",fCD,$F,{nota:"«COSTO DIGITAL»"}),
+    it("Costo insumos y comisiones",fIns,$F),
+    fRib.v!==undefined?it("Costo ribbon / papel fotográfico por foto",fRib,v=>"$ "+nf2.format(v),{nota:`Del Excel · con la fórmula 900 R$ × TC real (${tcB?fx2(tcB):"sin TC"}) ÷ 400 da ${costoFoto?"$ "+nf2.format(costoFoto):"—"}`}):cal("Costo ribbon / papel fotográfico por foto",costoFoto,v=>"$ "+nf2.format(v),`900 R$ × TC real del mes (${tcB?fx2(tcB):"sin TC"}) ÷ 400 fotos`),
+    it("Costo sobre por foto",fSob,v=>"$ "+nf2.format(v))]);
+  /* Icebar y Fly Park tienen el mismo P&L de tickets: «Total Ticket», «Total Ingreso por Tickets», «Total Ingresos Tickets»,
+     «NETO por Venta de Tickets», «Neto promedio por Tickets» ($ y USD), «Total Consumo Bebidas» */
+  const secTickets=(u,titulo,cls,conConsumoProm)=>{const G=(rx,no,mon)=>V(u,rx,no,mon);
+    const T0=G(/^total (de )?tickets?$|^cantidad de tickets?$/),TL=G(/^total (de )?tickets? liberados/),IT=G(/^total (de )?ingresos? por tickets?/);
+    const B0=G(/^total (de )?ingresos? tickets?$/),B=B0.v!==undefined?B0:G(RXB);
+    const N=G(/neto por venta de tickets?|^neto.*tickets?$|^total neto/,/promedio/);
+    const tk=T0.v??E.diarioSum(S,u,m,"tickets");
+    const PA=G(/neto promedio/,null,"ars"),PU=G(/neto promedio/,null,"usd"),CB=G(/consumo/,/promedio/),packs=plBuscar(u,/pack/,null,true);
+    return seccionPL(u,titulo,cls,[
+      T0.v!==undefined?it("Total de tickets",T0,numF):cal("Total de tickets",tk||null,numF,"Del diario de ventas"),
+      it("Total tickets liberados y menores free",TL,numF),it("Total ingreso por tickets",IT,$F),
+      it("Total ingreso bruto",B,$F,{nota:B0.v!==undefined?"«Total Ingresos Tickets» (incluye otros ingresos)":""}),it("Total ingreso neto",N,$F,{nota:N.label?"«"+N.label+"»":""}),
+      PA.v!==undefined?it("Neto promedio por ticket",PA,$F):cal("Neto promedio por ticket",N.v&&tk?N.v/tk:null,$F,"Neto ÷ tickets"),
+      PU.v!==undefined?it("Neto promedio por ticket en dólares",PU,usdF):cal("Neto promedio por ticket en dólares",N.v&&tk&&tcU?N.v/tk/tcU:null,usdF,`TC del mes ${tcU?fx2(tcU):"sin cargar"}`),
+      ...(packs.length?packs.map(r=>it("Consumo promedio · "+r.label,r,$F)):[it(CB.label||"Total consumo bebidas",CB,$F),...(conConsumoProm?[cal("Consumo promedio por ticket",CB.v&&tk?CB.v/tk:null,$F,"Consumo ÷ total de tickets")]:[])])]);};
+  const secI=secTickets("Icebar","P&L ICEBAR","bc",true);
+  const secP=secTickets("Fly Park","P&L FLY PARK","ar",false);
+  /* MONKI BAR · filas: «Ingreso por Bar calido», «Total ingresos», «Neto Bar Calido» / «Ingresos NETO por Período»,
+     «Promedio por Cubierto» ($ y USD), comensales (si el P&L no los tiene: diario de ventas) */
+  const M=(rx,no,mon)=>V("Monki Bar",rx,no,mon);
+  const mIB=M(/^ingresos? por bar/),mB0=M(/^total(es)? ingresos?$/,null,"pesos"),mB=mB0.v!==undefined?mB0:M(/total(es)? brutos?|ingresos? brutos?/);
+  const mN0=M(/^neto bar|^neto monki/),mN=mN0.v!==undefined?mN0:M(/^ingresos neto por periodo|total(es)? netos?|ingresos? netos?/);
+  const mP=M(/promedio por cubierto/,/usd|u\$s|dolar/,"ars"),mPU=M(/promedio por cubierto/,null,"usd");
+  const mC=M(/cantidad de comensales|^comensales|^cubiertos/,/promedio|\$/);
+  const comD=E.diarioSum(S,"Monki Bar",m,"comensales");
+  const prom=mP.v??(mN.v&&(mC.v||comD)?mN.v/(mC.v||comD):null);
+  const comEst=!mC.v&&!comD&&mB.v&&mP.v?mB.v/mP.v:null;
   const secM=seccionPL("Monki Bar","P&L MONKI BAR","bc",[
-    it("Totales bruto",mB,$F),it("Total neto",mN,$F),
+    it("Ingreso por bar cálido",mIB,$F),
+    it("Totales bruto",mB,$F,{nota:mB0.v!==undefined?"«Total ingresos» (incluye diferencias de caja y de cambio)":""}),it("Total neto",mN,$F,{nota:mN.label?"«"+mN.label+"»":""}),
     mP.v!==undefined?it("Promedio por cubierto",mP,$F):cal("Promedio por cubierto",prom,$F,"Neto ÷ comensales"),
     mPU.v!==undefined?it("Promedio por cubierto USD",mPU,usdF):cal("Promedio por cubierto USD",prom&&tcU?prom/tcU:null,usdF,`TC del mes ${tcU?fx2(tcU):"sin cargar"}`),
-    mC.v!==undefined?it("Cantidad de comensales",mC,numF):cal("Cantidad de comensales",comens||null,numF,"Del diario de ventas")]);
+    mC.v!==undefined?it("Cantidad de comensales",mC,numF):comD?cal("Cantidad de comensales",comD,numF,"Del diario de ventas"):cal("Cantidad de comensales (estimada)",comEst,numF,"Total ingresos ÷ promedio por cubierto: el P&L no trae la cantidad")]);
   return `<div class="card mix" style="margin-bottom:16px"><div class="split"><div><h3>P&L de cada unidad · ${MESES[m-1]} ${YR()}</h3><p class="sub" style="margin:2px 0 0">Cargá el Excel de P&L de cada unidad. Cada dato se busca por el nombre de su fila y se toma la columna del mes de cierre elegido arriba (si no hay columnas por mes, el total). Al lado de cada valor figura de qué hoja y fila salió, o «calculado».</p></div></div>
     <div class="grid g4" style="margin-top:10px">${PL_UNIDADES.map(([u,l])=>{const p=PLX()[u];return `<div class="kpi ${socCls(L.socUnidad(S,u))}"><div class="l"><span>${esc(l)}</span>${p?'<span class="pill ok">cargado</span>':'<span class="pill">sin cargar</span>'}</div>
       <div class="d">${p?`${esc(p.archivo)}<br>${fd(String(p.cargado).slice(0,10))}${p.usuario?" · "+esc(p.usuario):""}`:"Todavía no se cargó"}</div>
