@@ -1542,7 +1542,10 @@ function leerResumen(pages){
 /* =====================================================================
    PÁGINA: LIBRO DE DINERO (Movimientos · Liquidación Tarjetas · Liquidación Pág Web)
    ===================================================================== */
-const CUENTAS_DEF=[["santander-bc","Santander · Bajo Cero","Bajo Cero","ARS"],["macro-bc","Macro · Bajo Cero","Bajo Cero","ARS"],["mp-bc","Mercado Pago · Bajo Cero","Bajo Cero","ARS"],["caja-bc","Caja pesos · Bajo Cero","Bajo Cero","ARS"],["caja-bc-usd","Caja dólares · Bajo Cero","Bajo Cero","USD"],["caja-bc-brl","Caja reales · Bajo Cero","Bajo Cero","BRL"],["santander-arb","Santander · Arboris","Arboris","ARS"],["mp-arb","Mercado Pago · Arboris","Arboris","ARS"],["caja-arb","Caja pesos · Arboris","Arboris","ARS"],["caja-arb-usd","Caja dólares · Arboris","Arboris","USD"],["caja-arb-brl","Caja reales · Arboris","Arboris","BRL"],["payway-bc","Puente Payway · Bajo Cero (acredita en Macro)","Bajo Cero","ARS"],["amex-bc","Puente American Express · Bajo Cero (acredita en Santander)","Bajo Cero","ARS"],["payway-arb","Puente Payway · Arboris (acredita en Santander)","Arboris","ARS"]].map(([cuenta,nombre,soc,moneda])=>({cuenta,nombre,soc,moneda}));
+const CUENTAS_DEF=[["santander-bc","Santander · Bajo Cero","Bajo Cero","ARS"],["macro-bc","Macro · Bajo Cero","Bajo Cero","ARS"],["mp-bc","Mercado Pago · Bajo Cero","Bajo Cero","ARS"],["caja-bc","Caja pesos · Bajo Cero","Bajo Cero","ARS"],["caja-bc-usd","Caja dólares · Bajo Cero","Bajo Cero","USD"],["caja-bc-brl","Caja reales · Bajo Cero","Bajo Cero","BRL"],["santander-arb","Santander · Arboris","Arboris","ARS"],["mp-arb","Mercado Pago · Arboris","Arboris","ARS"],["caja-arb","Caja pesos · Arboris","Arboris","ARS"],["caja-arb-usd","Caja dólares · Arboris","Arboris","USD"],["caja-arb-brl","Caja reales · Arboris","Arboris","BRL"],["payway-bc","Puente Payway · Bajo Cero (acredita en Macro)","Bajo Cero","ARS"],["amex-bc","Puente American Express · Bajo Cero (acredita en Santander)","Bajo Cero","ARS"],["payway-arb","Puente Payway · Arboris (acredita en Santander)","Arboris","ARS"]].map(([cuenta,nombre,soc,moneda],i)=>({cuenta,nombre,soc,moneda,medio:["banco", "banco", "mercadopago", "efectivo", "efectivo", "efectivo", "banco", "mercadopago", "efectivo", "efectivo", "efectivo", "payway", "amex", "payway"][i]}));
+/* Columnas de la hoja «movimientos» del Excel, en el mismo orden. g = se completa desde el resumen · c = fórmula */
+const COLS_MOV=[["fecha","fecha","g"],["cuenta","cuenta","g"],["tipo","tipo","g"],["concepto","concepto","g"],["soc","sociedad","g"],["unidad","unidad",""],["imput","imputacion",""],["timp","tipo_imputacion",""],["aux","auxiliar",""],["ref","referencia",""],["importe","importe","g"],["tc","tipo_cambio",""],["comp","comprobante",""],["idt","id_transf.",""],
+  ["c_moneda","moneda","c"],["c_socCta","sociedad de la cuenta","c"],["c_ars","importe ARS","c"],["c_neto","neto ARS ±","c"],["c_destino","destino","c"],["c_auxTipo","aux. tipo","c"],["c_reparto","reparto","c"],["c_bc","parte Bajo Cero","c"],["c_ar","parte Arboris","c"],["c_X","la otra sociedad le debe a la dueña de la cuenta","c"],["c_control","control","c"],["c_aviso","aviso","c"],["c_clave","clave","c"],["c_origen","de dónde sale este dato (solo modelo)","c"],["c_medio","medio","c"],["c_lote","lote sin liquidar","c"],["c_avlote","aviso lote","c"],["c_aux2","aux","c"]];
 let DN={sub:"mov",pdfs:[],wb:null,wbName:"",nuevas:new Set(),cuentasX:null,msg:"",ver:null};
 const dnCuentas=()=>DN.cuentasX&&DN.cuentasX.length?DN.cuentasX:L.lb(S).cfg.cuentas.length?L.lb(S).cfg.cuentas:CUENTAS_DEF;
 /* El resumen se asigna a una cuenta según el banco y la sociedad que figuran en el PDF (se puede cambiar) */
@@ -1552,6 +1555,7 @@ function sugerirCuenta(r){
   const c=cs.filter(c=>k&&sinTilde(c.nombre||c.cuenta).includes(k)&&(!soc||c.soc===soc));
   return c.length?c[0].cuenta:"";
 }
+const socResumen=p=>{const r=p.res||{};if(r.sociedad)return r.sociedad;const c=dnCuentas().find(c=>c.cuenta===p.cuenta);return c?c.soc:"";};
 async function cargarPdfJs(){
   if(window.pdfjsLib)return;
   const base="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/";
@@ -1574,7 +1578,9 @@ async function cargarResumenes(files){
       DN.pdfs.push({id:uid(),name:f.name,res:r,cuenta:sugerirCuenta(r),agregado:false});}
     catch(e){console.error(e);DN.pdfs.push({id:uid(),name:f.name,error:e.message||String(e)});}
   }
-  DN.msg="";render();
+  DN.msg="";
+  if(DN.wb&&DN.pdfs.some(p=>p.res&&!p.agregado&&p.cuenta))completarExcel(true);
+  render();
 }
 /* ---------- Excel con ExcelJS (conserva formato, fórmulas y listas desplegables) ---------- */
 async function cargarExcelJs(){if(!window.ExcelJS)await loadScript("https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js");}
@@ -1596,8 +1602,14 @@ async function cargarExcelLibro(f){
   if(!wb.getWorksheet("movimientos")){alert("El Excel no tiene una hoja llamada «movimientos».");return;}
   DN.wb=wb;DN.wbName=f.name;DN.nuevas=new Set();
   const wc=wb.getWorksheet("cuentas");DN.cuentasX=null;
-  if(wc){const h=hojaHdr(wc,"cuenta");if(h){const C=colsDe(wc,h);const l=[];for(let r=h+1;r<=wc.rowCount;r++){const c=xv(wc.getCell(r,1).value),mo=String(xv(wc.getCell(r,C.moneda||5).value)).toUpperCase();if(c&&["ARS","USD","BRL"].includes(mo))l.push({cuenta:String(c),nombre:String(xv(wc.getCell(r,C.nombre||2).value)),soc:String(xv(wc.getCell(r,C.sociedad||3).value)),moneda:mo});}if(l.length)DN.cuentasX=l;}}
+  if(wc){const h=hojaHdr(wc,"cuenta");if(h){const C=colsDe(wc,h);const l=[];for(let r=h+1;r<=wc.rowCount;r++){const c=xv(wc.getCell(r,1).value),mo=String(xv(wc.getCell(r,C.moneda||5).value)).toUpperCase();if(c&&["ARS","USD","BRL"].includes(mo))l.push({cuenta:String(c),nombre:String(xv(wc.getCell(r,C.nombre||2).value)),soc:String(xv(wc.getCell(r,C.sociedad||3).value)),tipo:String(xv(wc.getCell(r,C.tipo||4).value)),moneda:mo,medio:C.medio?String(xv(wc.getCell(r,C.medio).value)):""});}if(l.length)DN.cuentasX=l;}}
+  const tabla=(nombre,primera,f)=>{const w=wb.getWorksheet(nombre);if(!w)return null;const h=hojaHdr(w,primera);if(!h)return null;const C=colsDe(w,h),o=[];for(let r=h+1;r<=w.rowCount;r++){const g=k=>C[k]?xv(w.getCell(r,C[k]).value):"";const x=f(g);if(x)o.push(x);}return o.length?o:null;};
+  DN.cfgX={cuentas:DN.cuentasX||[],
+    plan:tabla("plan_de_cuentas","imputacion",g=>{const ap=sinTilde(g("aplica_a"));if(!["ingreso","egreso","ambos"].includes(ap))return null;let ob=sinTilde(g("auxiliar_obligatorio"));if(ob==="si")ob="sí";return {imput:String(g("imputacion")),tipo:String(g("tipo_imputacion")),aplica:ap,destino:String(g("destino")),auxTipo:g("auxiliar_tipo")||"",auxOblig:ob,reparto:g("reparto")||""};}),
+    aux:tabla("auxiliares","auxiliar",g=>g("auxiliar")&&VA_A[g("tipo")]?{aux:String(g("auxiliar")),tipo:g("tipo"),sigla:g("sigla")}:null),
+    repartos:tabla("repartos","reparto",g=>g("reparto")&&typeof g("bajo cero")==="number"?{reparto:String(g("reparto")),bc:g("bajo cero"),ar:n(g("arboris"))}:null)};
   DN.pdfs.forEach(p=>{if(p.res&&!p.cuenta)p.cuenta=sugerirCuenta(p.res);});
+  if(DN.pdfs.some(p=>p.res&&!p.agregado&&p.cuenta))completarExcel(true);
   render();
 }
 /* Copia las fórmulas y el formato de una fila a otra (para pasar la fila 500 del modelo) */
@@ -1605,13 +1617,14 @@ function copiarFila(ws,src,dst){
   const d=dst-src;ws.getRow(src).eachCell({includeEmpty:true},(c,i)=>{const t=ws.getCell(dst,i);t.style=JSON.parse(JSON.stringify(c.style||{}));
     const v=c.value;if(v&&typeof v==="object"&&v.formula)t.value={formula:v.formula.replace(/(^|[^A-Z$!])(\$?[A-Z]{1,3})(\d+)(?![\d(])/g,(m,a,col,row)=>a+col+(Number(row)+d))};});
 }
-function completarExcel(){
+function completarExcel(silencioso){
   const M=movsHoja();if(!M){alert("Cargá primero el Excel del libro de dinero.");return;}
-  const {ws,C}=M;const falta=["fecha","cuenta","tipo","concepto","sociedad","referencia","importe"].filter(k=>!C[k]);
+  const {ws,C}=M;const falta=["fecha","cuenta","tipo","concepto","sociedad","importe"].filter(k=>!C[k]);
   if(falta.length){alert("A la hoja movimientos le faltan las columnas: "+falta.join(", "));return;}
   const pend=DN.pdfs.filter(p=>p.res&&!p.agregado);
-  if(!pend.length){alert("No hay resúmenes nuevos para agregar.");return;}
-  const sinCta=pend.filter(p=>!p.cuenta);if(sinCta.length){alert("Elegí la cuenta de: "+sinCta.map(p=>p.name).join(", "));return;}
+  const sinCta=pend.filter(p=>!p.cuenta);if(sinCta.length&&!silencioso){alert("Elegí la cuenta de: "+sinCta.map(p=>p.name).join(", "));return;}
+  pend.splice(0,pend.length,...pend.filter(p=>p.cuenta));
+  if(!pend.length){if(!silencioso)alert("No hay resúmenes nuevos para agregar.");return;}
   const clave=(c,f,i,rf,co)=>[c,f,Number(i).toFixed(2),rf||"",String(co||"").slice(0,25)].join("|");
   const existe={};M.filas.forEach(x=>{const k=clave(x.cuenta,x.fecha,x.importe,x.ref,x.concepto);existe[k]=(existe[k]||0)+1;});
   const habiaDatos=M.filas.length>0;
@@ -1624,7 +1637,7 @@ function completarExcel(){
       if(r>tope&&!ws.getCell(r,C.fecha+14).value)copiarFila(ws,molde,r);
       const d=parseD(m.fecha);const cf=ws.getCell(r,C.fecha);cf.value=new Date(Date.UTC(d.y,d.m-1,d.d));if(!cf.numFmt)cf.numFmt="dd/mm/yyyy";
       ws.getCell(r,C.cuenta).value=p.cuenta;ws.getCell(r,C.tipo).value=m.tipo;ws.getCell(r,C.concepto).value=m.concepto;
-      ws.getCell(r,C.sociedad).value=cta.soc||null;ws.getCell(r,C.referencia).value=m.ref||null;ws.getCell(r,C.importe).value=Math.round(m.importe*100)/100;
+      ws.getCell(r,C.sociedad).value=socResumen(p)||null;ws.getCell(r,C.importe).value=Math.round(m.importe*100)/100;
       DN.nuevas.add(r);r++;n++;});
     // Hoja «saldos»: saldo inicial y saldo final del resumen para esa cuenta
     const sw=DN.wb.getWorksheet("saldos");
@@ -1635,6 +1648,7 @@ function completarExcel(){
   });
   DN.wb.calcProperties=DN.wb.calcProperties||{};DN.wb.calcProperties.fullCalcOnLoad=true;
   render();
+  if(silencioso&&!dup&&r-1<=tope)return;
   alert(`Se agregaron ${n} movimientos al Excel${dup?` (${dup} ya estaban y no se repitieron)`:""}.`+(r-1>tope?`\n\nOjo: el Excel pasó la fila ${tope}. Las hojas de resumen del Excel (saldos, flujo, controles) suman solo hasta la fila ${tope}; en el sistema se cuentan todas.`:"")+"\n\nAhora completá en el Excel unidad, imputación, tipo de imputación y auxiliar, y después subilo en «Registro del libro».");
 }
 async function bajarExcel(){
@@ -1646,6 +1660,20 @@ async function excelAlSistema(){
   if(!DN.wb)return;
   const buf=await DN.wb.xlsx.writeBuffer();
   await importarLibro([{name:DN.wbName,arrayBuffer:async()=>buf}]);
+}
+/* Filas de la hoja «movimientos»: las del Excel cargado + las de los resúmenes que todavía no se escribieron.
+   Las columnas grises se calculan con las mismas reglas que las fórmulas del Excel. */
+function filasTabla(){
+  const M=movsHoja();const out=(M?M.filas:[]).map(f=>({...f,nuevo:DN.nuevas.has(f.r)}));
+  DN.pdfs.filter(p=>p.res&&!p.agregado).forEach(p=>{const soc=socResumen(p);
+    p.res.movs.forEach(m=>out.push({r:"",fecha:m.fecha,cuenta:p.cuenta,tipo:m.tipo,concepto:m.concepto,soc,unidad:"",imput:"",timp:"",aux:"",ref:"",importe:Math.round(m.importe*100)/100,tc:"",comp:"",idt:"",nuevo:true}));});
+  const lb=L.lb(S),cx=DN.cfgX||{};
+  const cfg={cuentas:cx.cuentas&&cx.cuentas.length?cx.cuentas:dnCuentas(),unidades:lb.cfg.unidades,plan:cx.plan||lb.cfg.plan,aux:cx.aux||lb.cfg.aux,repartos:cx.repartos||lb.cfg.repartos};
+  const S2={...S,libro:{...lb,cfg,movs:out}};
+  out.forEach(f=>{let c=null;try{c=L.mov(S2,{...f,importe:n(f.importe),tipo:String(f.tipo||"").toLowerCase(),tc:f.tc===""?null:f.tc});}catch(e){}
+    if(c)Object.assign(f,{c_moneda:c.moneda,c_socCta:c.socCta,c_ars:c.ars,c_neto:c.neto,c_destino:c.destino,c_auxTipo:c.auxTipo,c_reparto:c.reparto,c_bc:c.bc,c_ar:c.ar,c_X:c.X,c_control:c.control,c_aviso:c.aviso,c_clave:(f.imput||"")+"|"+(f.timp||""),c_medio:(cfg.cuentas.find(x=>x.cuenta===f.cuenta)||{}).medio||""});});
+  REV++; // lo calculado para esta tabla no queda en la memoria de cálculo del resto del sistema
+  return out;
 }
 RENDER.dinero=function(){
   const subs=[["mov","Movimientos"],["tarj","Liquidación Tarjetas"],["web","Liquidación Pág Web"]];
@@ -1668,15 +1696,21 @@ RENDER.dinero=function(){
       ${r.avisos.map(a=>`<div class="d status err">${esc(a)}</div>`).join("")}
       <div class="toolbar" style="margin-top:8px"><button class="btn ghost sm" data-dpv="${p.id}">${DN.ver===p.id?"Ocultar":"Ver"} movimientos</button>${p.agregado?"":`<button class="btn danger sm" data-dpq="${p.id}">Quitar</button>`}</div></div>`;};
   const verP=DN.pdfs.find(p=>p.id===DN.ver&&p.res);
-  const VERDE="background:#dcfce7",AZUL="background:#e0f2fe";
-  const colsT=[["fecha","Fecha",VERDE],["cuenta","Cuenta",VERDE],["tipo","Tipo",VERDE],["concepto","Concepto",VERDE],["soc","Sociedad",VERDE],["unidad","Unidad",""],["imput","Imputación",""],["timp","Tipo imput.",""],["aux","Auxiliar",""],["ref","Referencia",AZUL],["importe","Importe",AZUL],["tc","TC",""],["comp","Comprobante",""],["idt","Id transf.",""]];
+  const VERDE="background:#dcfce7",GRIS="background:var(--calc)";
+  const FT=filasTabla(),NUMS=["importe","tc","c_ars","c_neto","c_bc","c_ar","c_X"];
+  const hdrX=(()=>{if(!M)return null;const o={};COLS_MOV.forEach(([k,l],i)=>{const v=xv(M.ws.getCell(M.h,i+1).value);o[k]=v?String(v):l;});return o;})();
+  const celda=(f,k,t)=>{const v=f[k];const st=t==="g"?VERDE:t==="c"?GRIS:"";
+    if(k==="fecha")return `<td style="${st}">${v?fd(v):""}</td>`;
+    if(NUMS.includes(k))return `<td class="n" style="${st}">${v===""||v===undefined||v===null?"":nf2.format(n(v))}</td>`;
+    if(k==="c_control")return `<td style="${st}">${v?ctrlPill(v):""}</td>`;
+    return `<td style="${st}">${esc(v??"")}</td>`;};
   $("pg-dinero").innerHTML=head+`
   ${DN.msg?`<div class="note" style="margin-bottom:12px">${esc(DN.msg)}</div>`:""}
   <div class="grid g2">
     <div class="card mix"><div class="split"><div><h3>1 · Resúmenes bancarios (PDF)</h3><p class="sub" style="margin:2px 0 0">Un PDF por cuenta. Se lee fecha, comprobante, movimiento, débito, crédito y saldo. Crédito (sube el saldo) = ingreso. Débito (baja el saldo) = egreso. Cada fila se verifica contra el saldo del resumen.</p></div>
       <button class="btn" id="dnPdf">⬆ Cargar PDFs</button></div>
       <div class="grid g2" style="margin-top:12px">${DN.pdfs.map(pdfCard).join("")||'<div class="empty" style="grid-column:1/-1">Todavía no cargaste resúmenes.</div>'}</div></div>
-    <div class="card mix"><div class="split"><div><h3>2 · Excel del libro de dinero</h3><p class="sub" style="margin:2px 0 0">Cargá el Excel del mes (el modelo «Libro de Dinero»). Los movimientos de los resúmenes se agregan en la hoja «movimientos», debajo de lo que ya tenga, y se completan los saldos inicial y final de la cuenta en la hoja «saldos».</p></div>
+    <div class="card mix"><div class="split"><div><h3>2 · Excel del libro de dinero</h3><p class="sub" style="margin:2px 0 0">Cargá el Excel del mes (el modelo «Libro de Dinero»). Los movimientos de los resúmenes se escriben solos en la hoja «movimientos», debajo de lo que ya tenga, y se completan los saldos inicial y final de la cuenta en la hoja «saldos».</p></div>
       <button class="btn" id="dnXls">⬆ Cargar Excel</button></div>
       ${DN.wb?`<div class="list" style="margin-top:10px"><div class="it"><span class="k">Archivo</span><span class="v">${esc(DN.wbName)}</span></div><div class="it"><span class="k">Movimientos en la hoja</span><span class="v">${num(M?M.filas.length:0)}<small>${num(DN.nuevas.size)} agregados desde los PDF</small></span></div></div>
         <div class="toolbar" style="margin-top:12px"><button class="btn green" id="dnFill" ${DN.pdfs.some(p=>p.res&&!p.agregado)?"":"disabled"}>➜ Completar con los resúmenes</button><button class="btn ghost" id="dnDown">⬇ Descargar Excel completado</button><button class="btn ghost" id="dnSys">⬆ Pasar al sistema</button></div>
@@ -1685,15 +1719,15 @@ RENDER.dinero=function(){
   ${verP?`<div class="card" style="margin-top:16px"><div class="split"><h3>Movimientos leídos · ${esc(verP.name)}</h3><button class="btn ghost sm" data-dpv="${verP.id}">Ocultar</button></div>
     <div class="tbl-wrap tall" style="margin-top:10px"><table class="tbl"><thead><tr><th>Fecha</th><th>Comprobante</th><th>Movimiento</th><th>Tipo</th><th class="n">Importe</th><th class="n">Saldo</th><th>Saldo</th></tr></thead><tbody>
     ${verP.res.movs.map(m=>`<tr><td>${fd(m.fecha)}</td><td>${esc(m.ref)}</td><td>${esc(m.concepto)}</td><td><span class="pill ${m.tipo==="ingreso"?"ok":"warn"}">${m.tipo}</span>${m.corregido?' <span class="pill">corregido por saldo</span>':""}</td><td class="n">${money(m.importe)}</td><td class="n">${m.saldo===null?"—":money(m.saldo)}</td><td>${m.cuadra===true?'<span class="pill ok">cuadra</span>':m.cuadra===false?'<span class="pill bad">no cuadra</span>':"—"}</td></tr>`).join("")}</tbody></table></div></div>`:""}
-  <div class="card" style="margin-top:16px"><div class="split"><div><h3>Hoja «movimientos»</h3><p class="sub" style="margin:2px 0 0"><span class="legend-dot" style="${VERDE};border:1px solid #86efac"></span> verde y <span class="legend-dot" style="${AZUL};border:1px solid #7dd3fc"></span> azul: lo que se completa desde los resúmenes. Las filas con ● se agregaron en esta sesión.</p></div></div>
-    ${M?`<div class="tbl-wrap tall" style="margin-top:10px"><table class="tbl"><thead><tr><th></th>${colsT.map(([,l,st])=>`<th style="${st}">${l}</th>`).join("")}</tr></thead><tbody>
-      ${M.filas.slice(-600).map(f=>`<tr><td class="muted">${DN.nuevas.has(f.r)?"●":""} ${f.r}</td>${colsT.map(([k,,st])=>`<td style="${st}" class="${k==="importe"||k==="tc"?"n":""}">${k==="fecha"?fd(f.fecha):k==="importe"&&f.importe!==""?nf2.format(n(f.importe)):esc(f[k])}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="15" class="empty">La hoja no tiene movimientos todavía.</td></tr>`}
-      </tbody></table></div>`:'<div class="empty">Cargá el Excel para ver la hoja.</div>'}</div>`;
+  <div class="card" style="margin-top:16px"><div class="split"><div><h3>Hoja «movimientos»</h3><p class="sub" style="margin:2px 0 0"><span class="legend-dot" style="${VERDE};border:1px solid #86efac"></span> verde: se completa desde el resumen (fecha, cuenta, tipo, concepto, sociedad, importe) · <span class="legend-dot" style="${GRIS};border:1px solid #cfd8e3"></span> gris: fórmulas del Excel, calculadas acá · en blanco: lo que cargás vos. Las filas con ● vienen de los resúmenes.</p></div><span class="status">${num(FT.length)} movimientos</span></div>
+    <div class="tbl-wrap tall" style="margin-top:10px"><table class="tbl"><thead><tr><th>fila</th>${COLS_MOV.map(([k,l,t])=>`<th style="${t==="g"?VERDE:t==="c"?GRIS:""}" class="${NUMS.includes(k)?"n":""}">${esc(hdrX?hdrX[k]:l)}</th>`).join("")}</tr></thead><tbody>
+      ${FT.slice(-800).map(f=>`<tr><td class="muted" style="white-space:nowrap">${f.nuevo?"● ":""}${f.r||"nueva"}</td>${COLS_MOV.map(([k,,t])=>celda(f,k,t)).join("")}</tr>`).join("")||`<tr><td colspan="${COLS_MOV.length+1}" class="empty">Cargá un resumen en PDF o el Excel del libro para ver los movimientos.</td></tr>`}
+    </tbody></table></div></div>`;
   $("pg-dinero").querySelectorAll("[data-dsub]").forEach(b=>b.onclick=()=>{DN.sub=b.dataset.dsub;render();});
   $("dnPdf").onclick=()=>$("fileResumen").click();$("dnXls").onclick=()=>$("fileLibroXls").click();
   if($("dnFill"))$("dnFill").onclick=completarExcel;if($("dnDown"))$("dnDown").onclick=bajarExcel;
   if($("dnSys"))$("dnSys").onclick=()=>excelAlSistema().catch(e=>alert("No se pudo pasar al sistema: "+(e.message||e)));
-  $("pg-dinero").querySelectorAll("[data-dpc]").forEach(s=>s.onchange=()=>{const p=DN.pdfs.find(x=>x.id===s.dataset.dpc);if(p)p.cuenta=s.value;});
+  $("pg-dinero").querySelectorAll("[data-dpc]").forEach(s=>s.onchange=()=>{const p=DN.pdfs.find(x=>x.id===s.dataset.dpc);if(p)p.cuenta=s.value;if(DN.wb&&p&&p.cuenta)completarExcel(true);render();});
   $("pg-dinero").querySelectorAll("[data-dpq]").forEach(b=>b.onclick=()=>{DN.pdfs=DN.pdfs.filter(x=>x.id!==b.dataset.dpq);if(DN.ver===b.dataset.dpq)DN.ver=null;render();});
   $("pg-dinero").querySelectorAll("[data-dpv]").forEach(b=>b.onclick=()=>{DN.ver=DN.ver===b.dataset.dpv?null:b.dataset.dpv;render();});
 };
